@@ -1097,11 +1097,12 @@ export function Viki({ language, onOpenDocument, standalone = false }: { languag
             {messages.map((message) => (
               <article key={message.id} className={`viki-message is-${message.role}`}>
                 <div className="viki-message-body">
-                  {message.contextExcluded ? <Suspense fallback={<p>{message.content}</p>}><VikiMarkdown content={message.content} pending /></Suspense> : <ChatMarkdown
+                  {message.contextExcluded ? <Suspense fallback={<p>{message.content}</p>}><VikiMarkdown content={message.content} pending language={language} /></Suspense> : <ChatMarkdown
                     content={message.content}
                     images={message.images}
                     onOpenImage={setOpenedImage}
                     imageDetailLabel={l.imageDetail}
+                    language={language}
                   />}
                   {message.role === "assistant" ? (
                     <button
@@ -1130,7 +1131,7 @@ export function Viki({ language, onOpenDocument, standalone = false }: { languag
             {visibleDraft?.text ? (
               <article className="viki-message is-assistant is-streaming" aria-busy="true">
                 <div className="viki-message-body">
-                  <Suspense fallback={<p>{visibleDraft.text}</p>}><VikiMarkdown content={visibleDraft.text} pending /></Suspense>
+                  <Suspense fallback={<p>{visibleDraft.text}</p>}><VikiMarkdown content={visibleDraft.text} pending language={language} /></Suspense>
                 </div>
               </article>
             ) : null}
@@ -1860,12 +1861,14 @@ function ChatMarkdown({
   content,
   images = [],
   onOpenImage,
-  imageDetailLabel
+  imageDetailLabel,
+  language
 }: {
   content: string;
   images?: AgentAnswer["images"];
   onOpenImage: (image: OpenedImage) => void;
   imageDetailLabel: string;
+  language: Language;
 }) {
   const promoted = promoteVaultMarkdownImages(stripDanglingSourceFootnotes(content), images);
   const blocks = markdownBlocks(promoted.content);
@@ -1876,7 +1879,7 @@ function ChatMarkdown({
     imagesByBlock.set(blockIndex, [...(imagesByBlock.get(blockIndex) || []), image]);
   }
   return <>{blocks.map((block, index) => {
-    const markdownBlock = <Suspense fallback={<p className="viki-markdown-fallback">{block}</p>}><VikiMarkdown content={block} /></Suspense>;
+    const markdownBlock = <Suspense fallback={<p className="viki-markdown-fallback">{block}</p>}><VikiMarkdown content={block} language={language} /></Suspense>;
     const placedImages = imagesByBlock.get(index) || [];
     return (
       <div className="viki-markdown-block" key={index}>

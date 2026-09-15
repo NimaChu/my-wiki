@@ -3631,7 +3631,12 @@ h3 {
   margin: 10px 0;
 }
 
-.viki-svg-preview iframe {
+.viki-svg-frame {
+  position: relative;
+  min-width: 0;
+}
+
+.viki-svg-frame iframe {
   display: block;
   width: 100%;
   min-height: 220px;
@@ -3641,15 +3646,97 @@ h3 {
   background: var(--tone-121415);
 }
 
-.viki-svg-preview details {
-  margin-top: 6px;
+.viki-svg-actions {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+}
+
+.viki-svg-actions > summary {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid rgba(var(--ui-ink), 0.14);
+  border-radius: 6px;
+  background: var(--tone-24282a);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  color: var(--tone-d8dede);
+  cursor: pointer;
+  list-style: none;
+}
+
+.viki-svg-actions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.viki-svg-actions > summary:hover,
+.viki-svg-actions > summary:focus-visible {
+  background: var(--tone-303638);
+  color: var(--tone-f3efe7);
+  outline: none;
+}
+
+.viki-svg-actions > div {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  width: 164px;
+  overflow: hidden;
+  border: 1px solid rgba(var(--ui-ink), 0.14);
+  border-radius: 7px;
+  background: var(--tone-24282a);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
+  padding: 4px;
+}
+
+.viki-svg-actions button {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--tone-d8dede);
+  padding: 0 9px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+
+.viki-svg-actions button:hover,
+.viki-svg-actions button:focus-visible {
+  background: rgba(var(--ui-ink), 0.07);
+  color: #fff;
+  outline: none;
+}
+
+.viki-svg-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.viki-svg-source {
+  margin-top: 7px;
   color: var(--text-muted);
   font-size: 12px;
 }
 
-.viki-svg-preview summary {
-  width: max-content;
-  cursor: pointer;
+.viki-svg-source > strong {
+  display: block;
+  margin: 0 0 5px 2px;
+  color: var(--tone-bbc2c3);
+  font-weight: 600;
+}
+
+.viki-svg-source pre {
+  max-height: min(42vh, 420px);
+  margin: 0;
+  overflow: auto;
 }
 
 .viki-message-body code {
