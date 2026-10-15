@@ -71,6 +71,21 @@ test("API treats greetings like other messages and preserves answers with no cit
   assert.deepEqual(result, answer);
 });
 
+test("Tencent Token Plan uses its OpenAI-compatible endpoint without DeepSeek-only request fields", async () => {
+  const tokenEnv = { ...env, TENCENT_TOKEN_PLAN_API_KEY: "sk-tp-test-only-not-a-key" };
+  const runner = createVikiApiRunner({ env: tokenEnv, fetcher: async (url, init) => {
+    assert.equal(url, "https://tokenhub.tencentmaas.com/plan/v3/chat/completions");
+    assert.equal(init.headers.authorization, "Bearer sk-tp-test-only-not-a-key");
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, "auto");
+    assert.equal(body.thinking, undefined);
+    assert.equal(body.reasoning_effort, "high");
+    return contentStream("Token Plan answer");
+  } });
+  const result = await runner.run({ ...args(), provider: "tencent-token-plan-api", model: "auto", retrieval: emptyRetrieval() });
+  assert.deepEqual(result, { answerMarkdown: "Token Plan answer", sources: [], images: [] });
+});
+
 test("tool results and final Markdown stay in one model trajectory", async () => {
   let calls = 0;
   const runner = createVikiApiRunner({ env, fetcher: async (_url, init) => {
@@ -318,4 +333,11 @@ test("API selections persist only for Viki; local-network web targets remain blo
   for (const address of ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:10.1.1.1", "fc00::1"]) assert.equal(isPublicVikiAddress(address), false);
   for (const url of ["file:///etc/passwd", "http://localhost/x", "http://127.0.0.1", "https://user:pass@example.com", "http://[::ffff:127.0.0.1]/"]) assert.throws(() => validateVikiWebUrl(url));
   assert.equal(validateVikiWebUrl("https://example.com/page").hostname, "example.com");
+});
+
+test("Tencent Token Plan can be persisted as the Viki API provider", () => {
+  const value = normalizeDashboardAgentPreferences({ viki: { provider: "tencent-token-plan-api",
+    models: { "tencent-token-plan-api": "glm-5.3-flash" } } });
+  assert.equal(value.viki.provider, "tencent-token-plan-api");
+  assert.equal(value.viki.models["tencent-token-plan-api"], "glm-5.3-flash");
 });

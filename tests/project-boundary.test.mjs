@@ -71,8 +71,16 @@ test("project instructions stay a concise router to the canonical Skill", async 
   assert.match(instructions, /Ordinary questions about concepts/);
   assert.match(instructions, /Enter setup only when/);
   assert.match(instructions, /Do not duplicate operational workflows in this file/);
+  assert.match(instructions, /Quick notes/);
+  assert.match(instructions, /Only an explicit Add to Inbox action/);
   assert.doesNotMatch(instructions, /npm run wiki -- search/);
   assert.ok(instructions.split(/\s+/).length < 500, "AGENTS.md should remain a quick project router");
+
+  const skill = await fs.readFile(path.join(root, "my-wiki-skill", "SKILL.md"), "utf8");
+  assert.match(skill, /references\/quick-notes\.md/);
+  const notesGuide = await fs.readFile(path.join(root, "my-wiki-skill", "references", "quick-notes.md"), "utf8");
+  assert.match(notesGuide, /notes\/<timestamp-and-title>\/note\.md/);
+  assert.match(notesGuide, /later edits to the draft do not automatically update captured evidence/);
 
   const workflows = await fs.readFile(path.join(root, "my-wiki-skill", "references", "workflows.md"), "utf8");
   assert.match(workflows, /Search the user's exact wording/);

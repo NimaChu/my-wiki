@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, KeyRound, LoaderCircle, Save, Settings, ShieldCheck, Sparkles, Trash2, Wrench } from "lucide-react";
-import { AgentInfo, DashboardSession, localApi, VikiApiSettings } from "./api";
+import { AgentInfo, DashboardSession, localApi, VikiApiProviderSettings, VikiApiSettings } from "./api";
 import { AgentModelOptions, VikiExecutionOptions } from "./VikiExecutionOptions";
 import { ThemeControl } from "./ThemeControl";
 import { Dialog, GithubAccessDialog } from "./WorkspaceActions";
@@ -95,14 +95,22 @@ function AgentConfiguration({ kind, language, onClose }: { kind: "repair" | "dis
 function ApiConfiguration({ language, onClose }: { language: "zh" | "en"; onClose: () => void }) {
   const zh = language === "zh";
   const [data, setData] = useState<VikiApiSettings | null>(null);
+  const [provider, setProvider] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const selected = data?.providers.find((item) => item.provider === provider) || data?.providers[0];
   useEffect(() => {
     let cancelled = false;
-    void localApi.apiSettings().then((value) => { if (!cancelled) { setData(value); input.current?.focus(); } }).catch((error) => { if (!cancelled) setError(String(error.message)); });
+    void Promise.all([localApi.apiSettings(), localApi.agentPreferences().catch(() => null)]).then(([value, preferences]) => {
+      if (cancelled) return;
+      setData(value);
+      setProvider(value.providers.find((item) => item.provider === preferences?.viki.provider)?.provider
+        || value.providers.find((item) => item.configured)?.provider || value.providers[0]?.provider || "");
+      window.setTimeout(() => input.current?.focus(), 0);
+    }).catch((error) => { if (!cancelled) setError(String(error.message)); });
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
@@ -110,30 +118,45 @@ function ApiConfiguration({ language, onClose }: { language: "zh" | "en"; onClos
     window.addEventListener("keydown", escape); return () => window.removeEventListener("keydown", escape);
   }, [busy, onClose]);
   const save = async (removeKey = false) => {
-    if (!data || busy) return;
-    if (removeKey && !window.confirm(zh ? "删除 DeepSeek API 密钥？后续对话将无法使用此 API。" : "Remove the DeepSeek API key? Future turns cannot use this API.")) return;
+    if (!data || !selected || busy) return;
+    if (removeKey && !window.confirm(zh ? `删除 ${selected.label} 密钥？后续对话将无法使用此 API。` : `Remove the ${selected.label} key? Future turns cannot use this API.`)) return;
     setBusy(true); setError(""); setSaved(false);
     try {
-      setData(await localApi.saveApiSettings({ model: data.model, reasoningEffort: data.reasoningEffort,
-        ...(removeKey ? { removeKey: true } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }));
+      const next = await localApi.saveApiSettings({ provider: selected.provider, model: selected.model,
+        reasoningEffort: selected.reasoningEffort, region: selected.region,
+        ...(removeKey ? { removeKey: true } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}) });
+      setData(next);
       setApiKey(""); setSaved(true);
+      const configured = next.providers.find((item) => item.provider === selected.provider)?.configured;
+      if (!removeKey && configured) {
+        const preferences = await localApi.saveAgentPreferences({ viki: { provider: selected.provider,
+          models: { [selected.provider]: selected.model } } });
+        window.dispatchEvent(new CustomEvent("my-wiki:agent-preferences-updated", { detail: preferences }));
+      }
       window.dispatchEvent(new Event("my-wiki:providers-updated"));
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   };
+  const updateSelected = (patch: Partial<VikiApiProviderSettings>) => {
+    if (!data || !selected) return;
+    setData({ providers: data.providers.map((item) => item.provider === selected.provider ? { ...item, ...patch } : item) });
+    setSaved(false);
+  };
   return <Dialog title={zh ? "API 配置" : "API configuration"} description="" onClose={() => { if (!busy) onClose(); }}>
     <form className="api-settings-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <div className="api-settings-provider"><strong>DeepSeek</strong><span>{data ? (data.configured ? (zh ? "已配置" : "Configured") : (zh ? "未配置" : "Not configured")) : (zh ? "正在加载" : "Loading")}</span></div>
-      {data ? <>
-        <label><span>API Key</span><input ref={input} type="password" autoComplete="new-password" spellCheck={false} disabled={busy || data.keySource === "environment"} value={apiKey} onChange={(event) => { setApiKey(event.target.value); setSaved(false); }} placeholder={data.keySource === "environment" ? (zh ? "由服务环境变量管理" : "Managed by service environment") : data.configured ? (zh ? "已保存，留空保持不变" : "Saved; leave blank to keep") : (zh ? "输入 API 密钥" : "Enter API key")} /></label>
-        <label><span>{zh ? "默认模型" : "Default model"}</span><select aria-label={zh ? "默认模型" : "Default model"} disabled={busy} value={data.model} onChange={(event) => { setData({ ...data, model: event.target.value }); setSaved(false); }}>{data.models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></label>
-        <label><span>{zh ? "思考强度" : "Reasoning effort"}</span><select aria-label={zh ? "思考强度" : "Reasoning effort"} disabled={busy} value={data.reasoningEffort} onChange={(event) => { setData({ ...data, reasoningEffort: event.target.value as VikiApiSettings["reasoningEffort"] }); setSaved(false); }}><option value="low">{zh ? "低" : "Low"}</option><option value="high">{zh ? "高" : "High"}</option><option value="max">{zh ? "最高" : "Max"}</option></select></label>
+      {data ? <label><span>{zh ? "API 服务" : "API service"}</span><select value={selected?.provider || ""} disabled={busy} onChange={(event) => { setProvider(event.target.value); setApiKey(""); setError(""); setSaved(false); }}>{data.providers.map((item) => <option key={item.provider} value={item.provider}>{item.label}</option>)}</select></label> : null}
+      <div className="api-settings-provider"><strong>{selected?.label || (zh ? "正在加载" : "Loading")}</strong><span>{selected ? (selected.configured ? (zh ? "已配置" : "Configured") : (zh ? "未配置" : "Not configured")) : ""}</span></div>
+      {selected ? <>
+        <label><span>API Key</span><input ref={input} type="password" autoComplete="new-password" spellCheck={false} disabled={busy || selected.keySource === "environment"} value={apiKey} onChange={(event) => { setApiKey(event.target.value); setSaved(false); }} placeholder={selected.keySource === "environment" ? (zh ? "由服务环境变量管理" : "Managed by service environment") : selected.configured ? (zh ? "已保存，留空保持不变" : "Saved; leave blank to keep") : (zh ? "输入 API 密钥" : "Enter API key")} /></label>
+        {selected.regions.length > 1 ? <label><span>{zh ? "服务地域" : "Service region"}</span><select disabled={busy} value={selected.region} onChange={(event) => updateSelected({ region: event.target.value })}>{selected.regions.map((region) => <option key={region.id} value={region.id}>{region.label}</option>)}</select></label> : null}
+        <label><span>{zh ? "默认模型" : "Default model"}</span><select aria-label={zh ? "默认模型" : "Default model"} disabled={busy} value={selected.model} onChange={(event) => updateSelected({ model: event.target.value })}>{selected.models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></label>
+        <label><span>{zh ? "思考强度" : "Reasoning effort"}</span><select aria-label={zh ? "思考强度" : "Reasoning effort"} disabled={busy} value={selected.reasoningEffort} onChange={(event) => updateSelected({ reasoningEffort: event.target.value as VikiApiProviderSettings["reasoningEffort"] })}><option value="low">{zh ? "低" : "Low"}</option><option value="high">{zh ? "高" : "High"}</option><option value="max">{zh ? "最高" : "Max"}</option></select></label>
       </> : null}
       {error ? <p className="action-error" role="alert">{error}</p> : null}
       {saved ? <p role="status">{zh ? "已保存" : "Saved"}</p> : null}
       <div className="api-settings-actions">
-        {data?.keySource === "file" ? <button type="button" className="danger-button" disabled={busy} onClick={() => void save(true)}><Trash2 size={15} />{zh ? "删除密钥" : "Remove key"}</button> : null}
-        <button type="submit" className="primary-button" disabled={!data || busy}>{busy ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}{zh ? "保存" : "Save"}</button>
+        {selected?.keySource === "file" ? <button type="button" className="danger-button" disabled={busy} onClick={() => void save(true)}><Trash2 size={15} />{zh ? "删除密钥" : "Remove key"}</button> : null}
+        <button type="submit" className="primary-button" disabled={!selected || busy}>{busy ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}{zh ? "保存并启用" : "Save and use"}</button>
       </div>
     </form>
   </Dialog>;

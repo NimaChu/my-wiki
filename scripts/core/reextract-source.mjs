@@ -4,6 +4,7 @@ import path from "node:path";
 import { referenceAssetBase } from "./vault-layout.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { extractLocalDocument } from "./document-extractor.mjs";
+import { extractMarkdownZipEntry } from "./local-ingest.mjs";
 import { materializeEmbeddedAssets } from "./capture-service.mjs";
 import { compactPageRanges } from "./pdf-quality.mjs";
 import { finalizeExtractionReport, persistExtractionArtifacts } from "./extraction-standard.mjs";
@@ -41,7 +42,9 @@ export async function reextractSources({
       continue;
     }
     const snapshot = safeVaultPath(vault, snapshotReference);
-    const extracted = await extractLocalDocument({
+    const extracted = /\.zip$/i.test(snapshot)
+      ? await extractMarkdownZipEntry({ file: snapshot, entryName: String(node.frontmatter.zip_entry || String(node.frontmatter.original_filename || "").match(/\.zip#(.+)$/i)?.[1] || ""), dependencyRoot })
+      : await extractLocalDocument({
       file: snapshot,
       filename: String(node.frontmatter.original_filename || path.basename(snapshot)),
       dependencyRoot,

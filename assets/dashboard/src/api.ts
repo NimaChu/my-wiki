@@ -97,7 +97,19 @@ export type AgentModel = {
   label: string;
 };
 
-export type VikiApiSettings = { provider: string; label: string; configured: boolean; keySource: "environment" | "file" | "none"; model: string; models: AgentModel[]; reasoningEffort: "low" | "high" | "max" };
+export type VikiApiProviderSettings = {
+  provider: string;
+  label: string;
+  configured: boolean;
+  keySource: "environment" | "file" | "none";
+  model: string;
+  models: AgentModel[];
+  reasoningEffort: "low" | "high" | "max";
+  region: string;
+  regions: { id: string; label: string }[];
+};
+
+export type VikiApiSettings = { providers: VikiApiProviderSettings[] };
 
 export type AgentInfo = {
   available: boolean;
@@ -186,7 +198,10 @@ export type LocalNoteSummary = {
   title: string;
   updatedAt: string;
   bytes: number;
+  ingestion?: { originalPath: string; referencePaths: string[]; changed: boolean };
+  captureJob?: { id: string; status: "queued" | "running" | "failed"; updating: boolean; error: string };
 };
+export type LocalNotesView = { notes: LocalNoteSummary[] };
 
 export type DashboardSession = { token: string; vault: string; canManageAccess?: boolean; canManageProviders?: boolean };
 export type GithubAllowlist = { owner: string; accounts: Array<{ login: string; owner: boolean }> };
@@ -309,7 +324,7 @@ export const localApi = {
   async apiSettings() {
     return (await apiFetch("/api/v1/settings/api")).json() as Promise<VikiApiSettings>;
   },
-  async saveApiSettings(patch: { apiKey?: string; removeKey?: boolean; model?: string; reasoningEffort?: string }) {
+  async saveApiSettings(patch: { provider: string; apiKey?: string; removeKey?: boolean; model?: string; reasoningEffort?: string; region?: string }) {
     return (await apiFetch("/api/v1/settings/api", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) })).json() as Promise<VikiApiSettings>;
   },
   async updateGithubAccess(login: string, remove = false) {
@@ -571,7 +586,16 @@ export const localApi = {
 
   async notes() {
     const response = await apiFetch("/api/v1/notes");
-    return response.json() as Promise<{ notes: LocalNoteSummary[] }>;
+    return response.json() as Promise<LocalNotesView>;
+  },
+
+  async saveNoteOrder(paths: string[]) {
+    const response = await apiFetch("/api/v1/notes/order", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ paths })
+    });
+    return response.json() as Promise<LocalNotesView>;
   },
 
   async deleteNote(path: string) {

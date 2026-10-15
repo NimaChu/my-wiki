@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, FileArchive, FileText, Inbox, LoaderCircle, NotebookPen, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, FileArchive, FileText, GripVertical, Inbox, LoaderCircle, NotebookPen, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import JSZip from "jszip";
 import { LocalNoteSummary, MarkdownDocument, localApi } from "./api";
 
@@ -18,7 +18,10 @@ const copy = {
     close: "Back to knowledge universe", empty: "No local notes yet", loadFailed: "Could not load the note",
     importFailed: "Could not import this file", imageFailed: "Could not add this image", dirty: "Unsaved changes",
     confirmClose: "This note has unsaved changes. Close it?", standardZip: "ZIP must contain one Markdown file and relative images.",
-    delete: "Delete note", confirmDelete: "Delete \"{title}\" and its local note folder?", deleted: "Note deleted"
+    delete: "Delete note", confirmDelete: "Delete \"{title}\" and its local note folder?", deleted: "Note deleted",
+    drag: "Drag to reorder", moveUp: "Move up", moveDown: "Move down",
+    notIngested: "Not in knowledge base", ingested: "In knowledge base", changed: "In knowledge base · update pending", unsavedUpdate: "In knowledge base · unsaved changes",
+    update: "Update version", updating: "Updating", updated: "Version update queued.", captureFailed: "Submission failed"
   },
   zh: {
     title: "快速笔记", newNote: "新建笔记", localNotes: "本地笔记", untitled: "未命名笔记",
@@ -28,13 +31,19 @@ const copy = {
     close: "返回知识宇宙", empty: "还没有本地笔记", loadFailed: "无法读取这篇笔记",
     importFailed: "无法导入该文件", imageFailed: "无法添加图片", dirty: "有未保存修改",
     confirmClose: "当前笔记尚未保存，确定关闭吗？", standardZip: "ZIP 需包含一个 Markdown 文件及其相对路径图片。",
-    delete: "删除笔记", confirmDelete: "确定删除“{title}”及其本地笔记文件夹吗？", deleted: "笔记已删除"
+    delete: "删除笔记", confirmDelete: "确定删除“{title}”及其本地笔记文件夹吗？", deleted: "笔记已删除",
+    drag: "拖动排序", moveUp: "上移", moveDown: "下移",
+    notIngested: "未入库", ingested: "已入库", changed: "已入库 · 待更新", unsavedUpdate: "已入库 · 有未保存修改",
+    update: "更新版本", updating: "正在更新", updated: "版本更新已进入维护队列。", captureFailed: "提交失败"
   }
 } as const;
 
 export function QuickNotes({ language, initialPath = "", onClose }: { language: Language; initialPath?: string; onClose: () => void }) {
   const l = copy[language];
   const [notes, setNotes] = useState<LocalNoteSummary[]>([]);
+  const [reordering, setReordering] = useState(false);
+  const [draggingPath, setDraggingPath] = useState("");
+  const [dropTargetPath, setDropTargetPath] = useState("");
   const [document, setDocument] = useState<MarkdownDocument | null>(null);
   const [title, setTitle] = useState("");
   const [savedTitle, setSavedTitle] = useState("");
@@ -52,14 +61,76 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
   const zipInput = useRef<HTMLInputElement>(null);
   const dirty = draft !== savedBody || title !== savedTitle || pendingAssets.size > 0 || (!document && Boolean(draft.trim() || title.trim()));
   const displayTitle = title.trim() || headingTitle(draft) || l.untitled;
+  const selectedNote = notes.find(note => note.path === document?.path);
+  const ingested = Boolean(selectedNote?.ingestion);
+  const pendingCapture = capturing || noteIsPending(selectedNote);
+  const updating = selectedNote?.captureJob ? selectedNote.captureJob.updating : ingested;
+  const hasPendingNotes = notes.some(noteIsPending);
+  const noteStateLabel = (note?: LocalNoteSummary) => noteIsPending(note) ? (note?.captureJob?.updating ? l.updating : l.capturing)
+    : note?.captureJob?.status === "failed" ? (note.ingestion ? `${l.ingested} · ${l.captureFailed}` : l.captureFailed)
+    : note?.ingestion ? (note.ingestion.changed ? l.changed : l.ingested) : l.notIngested;
 
-  const refreshNotes = async () => setNotes((await localApi.notes()).notes);
+  const refreshNotes = async () => {
+    const view = await localApi.notes();
+    setNotes(view.notes);
+  };
+
+  const persistManualOrder = async (next: LocalNoteSummary[]) => {
+    if (reordering) return;
+    const previous = notes;
+    setNotes(next);
+    setReordering(true);
+    setError("");
+    try {
+      const view = await localApi.saveNoteOrder(next.map((note) => note.path));
+      setNotes(view.notes);
+    } catch (reason) {
+      setNotes(previous);
+      setError(errorText(reason));
+      void refreshNotes().catch(() => {});
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const moveNote = (index: number, offset: number) => {
+    const target = index + offset;
+    if (target < 0 || target >= notes.length) return;
+    const next = [...notes];
+    next.splice(target, 0, ...next.splice(index, 1));
+    void persistManualOrder(next);
+  };
+
+  const dropNote = (event: React.DragEvent<HTMLDivElement>, targetPath: string) => {
+    event.preventDefault();
+    const sourcePath = draggingPath || event.dataTransfer.getData("text/plain");
+    setDraggingPath("");
+    setDropTargetPath("");
+    if (reordering || !sourcePath || sourcePath === targetPath) return;
+    const next = [...notes];
+    const sourceIndex = next.findIndex((note) => note.path === sourcePath);
+    const targetIndex = next.findIndex((note) => note.path === targetPath);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+    const [moved] = next.splice(sourceIndex, 1);
+    const insertIndex = next.findIndex((note) => note.path === targetPath) + (event.clientY > event.currentTarget.getBoundingClientRect().top + event.currentTarget.offsetHeight / 2 ? 1 : 0);
+    next.splice(insertIndex, 0, moved);
+    if (next.some((note, index) => note.path !== notes[index].path)) void persistManualOrder(next);
+  };
 
   useEffect(() => {
     window.document.body.classList.add("has-markdown-workspace");
     void refreshNotes().catch((reason) => setError(errorText(reason)));
     return () => window.document.body.classList.remove("has-markdown-workspace");
   }, []);
+
+  useEffect(() => {
+    if (!hasPendingNotes) return;
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      void localApi.notes().then(view => { if (!stopped) setNotes(view.notes); }).catch(() => {});
+    }, 1500);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [hasPendingNotes]);
 
   useEffect(() => () => {
     for (const url of Object.values(assetUrls)) URL.revokeObjectURL(url);
@@ -183,12 +254,13 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
   };
 
   const capture = async () => {
-    if (!document || dirty || capturing) return;
+    if (!document || dirty || pendingCapture) return;
     setCapturing(true);
     setError("");
     try {
       await localApi.captureNote({ path: document.path, title: displayTitle });
-      setMessage(l.captured);
+      setMessage(ingested ? l.updated : l.captured);
+      await refreshNotes();
       window.dispatchEvent(new Event("my-wiki:graph-updated"));
     } catch (reason) {
       setError(errorText(reason));
@@ -218,7 +290,6 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
     onClose();
   };
 
-  const sortedNotes = useMemo(() => notes, [notes]);
   return createPortal((
     <section className="quick-notes" role="dialog" aria-modal="true" aria-label={l.title}>
       <header className="quick-notes-header">
@@ -231,16 +302,24 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
         <button type="button" onClick={() => markdownInput.current?.click()}><FileText size={16} />{l.importMarkdown}</button>
         <button type="button" onClick={() => zipInput.current?.click()}><FileArchive size={16} />{l.importZip}</button>
         <button className="document-save-button" type="button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{busy ? l.saving : l.save}</button>
-        <button className="quick-note-capture" type="button" disabled={!document || dirty || capturing} onClick={() => void capture()}>{capturing ? <LoaderCircle className="spin" size={16} /> : <Inbox size={16} />}{capturing ? l.capturing : l.capture}</button>
+        <button className="quick-note-capture" type="button" disabled={!document || dirty || busy || pendingCapture || (ingested && !selectedNote?.ingestion?.changed)} onClick={() => void capture()}>{pendingCapture ? <LoaderCircle className="spin" size={16} /> : ingested ? <RefreshCw size={16} /> : <Inbox size={16} />}{pendingCapture ? (updating ? l.updating : l.capturing) : ingested ? l.update : l.capture}</button>
       </header>
       <main className="quick-notes-main">
         <aside className="quick-notes-list">
           <div className="quick-notes-list-header"><strong>{l.localNotes}</strong><button type="button" onClick={newNote} title={l.newNote} aria-label={l.newNote}><Plus size={16} /></button></div>
-          {sortedNotes.length === 0 ? <p>{l.empty}</p> : sortedNotes.map((note) => (
-            <div className={`quick-note-list-item${note.path === document?.path ? " is-active" : ""}`} key={note.path}>
+          {notes.length === 0 ? <p>{l.empty}</p> : notes.map((note, index) => (
+            <div className={`quick-note-list-item${note.path === document?.path ? " is-active" : ""}${draggingPath === note.path ? " is-dragging" : ""}${dropTargetPath === note.path ? " is-drop-target" : ""}`} key={note.path}
+              draggable={!reordering}
+              onDragStart={(event) => { setDraggingPath(note.path); event.dataTransfer.setData("text/plain", note.path); event.dataTransfer.effectAllowed = "move"; }}
+              onDragOver={(event) => { if (!reordering) { event.preventDefault(); setDropTargetPath(note.path); } }}
+              onDrop={(event) => dropNote(event, note.path)}
+              onDragEnd={() => { setDraggingPath(""); setDropTargetPath(""); }}>
+              <GripVertical className="quick-note-drag-handle" size={14} aria-label={l.drag} />
               <button className="quick-note-list-open" type="button" onClick={() => void openNote(note)}>
                 <strong>{note.title}</strong><span>{new Date(note.updatedAt).toLocaleString(language === "zh" ? "zh-CN" : "en")}</span>
+                <small className={`quick-note-ingestion${note.ingestion ? " is-ingested" : ""}${note.ingestion?.changed ? " is-changed" : ""}`} title={noteStateLabel(note)}>{noteIsPending(note) ? <LoaderCircle size={11} className="spin" /> : note.ingestion ? <Check size={11} /> : null}<span>{noteStateLabel(note)}</span></small>
               </button>
+              <button className="quick-note-list-move" type="button" disabled={reordering || index === 0} onClick={() => moveNote(index, -1)} title={l.moveUp} aria-label={`${l.moveUp}: ${note.title}`}><ArrowUp size={14} /></button><button className="quick-note-list-move" type="button" disabled={reordering || index === notes.length - 1} onClick={() => moveNote(index, 1)} title={l.moveDown} aria-label={`${l.moveDown}: ${note.title}`}><ArrowDown size={14} /></button>
               <button className="quick-note-list-delete" type="button" disabled={deletingPath === note.path} onClick={() => void removeNote(note)} title={l.delete} aria-label={`${l.delete}: ${note.title}`}>
                 {deletingPath === note.path ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
               </button>
@@ -260,12 +339,16 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
               resolveImageUrl={(source) => assetUrls[source] ? Promise.resolve(assetUrls[source]) : document ? localApi.markdownImageUrl(document.path, source) : Promise.reject(new Error(l.imageFailed))}
             />
           </Suspense>
-          <footer><span>{dirty ? l.dirty : document ? document.path : l.newNote}</span>{message ? <span className="is-success"><Check size={14} />{message}</span> : null}</footer>
-          {error ? <p className="document-save-error" role="alert">{error}</p> : null}
+          <footer><span>{document ? (dirty && ingested ? l.unsavedUpdate : dirty ? l.dirty : noteStateLabel(selectedNote)) : dirty ? l.dirty : l.newNote}</span>{message ? <span className="is-success"><Check size={14} />{message}</span> : null}</footer>
+          {error || selectedNote?.captureJob?.error ? <p className="document-save-error" role="alert">{error || selectedNote?.captureJob?.error}</p> : null}
         </section>
       </main>
     </section>
   ), window.document.body);
+}
+
+function noteIsPending(note?: LocalNoteSummary) {
+  return note?.captureJob?.status === "queued" || note?.captureJob?.status === "running";
 }
 
 async function readStandardNoteZip(file: File) {

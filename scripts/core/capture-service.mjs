@@ -16,6 +16,7 @@ import { unicodeReplacementFollowupReasons, unicodeReplacementNote, unicodeRepla
 import { finalizeExtractionReport, persistExtractionArtifacts } from "./extraction-standard.mjs";
 import { normalizeReferenceNode } from "./okf-lib.mjs";
 import { createOfflineHtml, inlineHtmlImageAssets } from "./html-original.mjs";
+import { availableReferencePath, preserveNamedOriginal, referenceFilename } from "./reference-filenames.mjs";
 
 const DEFAULT_FETCH_BYTES = 100 * 1024 * 1024;
 
@@ -48,6 +49,8 @@ export async function captureSource({
   extractionDocument = null,
   originalFilename = "",
   sourcePath = "",
+  zipEntry = "",
+  localNotePath = "",
   initialStatus = "",
   embeddedAssets = [],
   requireLocalAttachments = false,
@@ -60,7 +63,6 @@ export async function captureSource({
   inferTitleFromSource = false
 }) {
   if (!vault) throw new Error("captureSource requires a vault path");
-  const date = new Date().toISOString().slice(0, 10);
   const capturedAt = new Date().toISOString();
   const rawDir = path.join(vault, "references", "sources");
   const resolvedCollection = inferRawCollection({ collection, sourceUrl: url, sourceType, captureMethod });
@@ -69,11 +71,11 @@ export async function captureSource({
     : "";
   const requestedTitle = cleanSourceTitle(title);
   const provisionalTitle = requestedTitle || titleFromSourceUrl(url) || "Untitled Source";
-  const provisionalSlug = slugify(provisionalTitle);
+  const referenceStem = referenceFilename(provisionalTitle);
   await fs.mkdir(rawDir, { recursive: true });
 
-  const provisionalTarget = await availableReferenceTarget(rawDir, date, provisionalSlug);
-  const snapshot = await saveSnapshot({ vault, rawBase: path.basename(provisionalTarget, ".md"), url, snapshotFile, snapshotReference, shouldSnapshot, fetchMaxBytes, validateUrl });
+  const provisionalTarget = await availableReferencePath(rawDir, `${referenceStem}.md`);
+  const snapshot = await saveSnapshot({ vault, rawBase: referenceFilename(provisionalTitle), url, sourceType, originalFilename, snapshotFile, snapshotReference, shouldSnapshot, fetchMaxBytes, validateUrl, inferTitleFromSource });
   if (requireSnapshot && !snapshot?.path) {
     throw new Error(snapshot?.method?.replace(/^snapshot-failed:/, "") || "The source could not be captured");
   }
@@ -87,7 +89,7 @@ export async function captureSource({
     : "";
   const resolvedTitle = inferredTitle || provisionalTitle;
   const target = inferredTitle && inferredTitle !== provisionalTitle
-    ? await availableReferenceTarget(rawDir, date, slugify(resolvedTitle))
+    ? await availableReferencePath(rawDir, `${referenceFilename(resolvedTitle)}.md`)
     : provisionalTarget;
   const rawBase = path.basename(target, ".md");
   const snapshotAssets = /html/i.test(snapshot?.contentType || "") ? inlineHtmlImageAssets(snapshot.buffer.toString("utf8")) : [];
@@ -169,7 +171,7 @@ captured: ${yamlString(capturedAt)}
 source_url: ${yamlString(url)}
 original_filename: ${yamlString(originalFilename)}
 source_path: ${yamlString(sourcePath)}
-snapshot_path: ${yamlString(snapshot?.path || "")}
+${zipEntry ? `zip_entry: ${yamlString(zipEntry)}\n` : ""}${localNotePath ? `local_note_path: ${yamlString(localNotePath)}\n` : ""}snapshot_path: ${yamlString(snapshot?.path || "")}
 ${extractionFrontmatter}content_hash: ${yamlString(hashContent(digestBasis))}
 capture_method: ${yamlString(effectiveCaptureMethod)}
 source_quality: ${yamlString(sourceQuality)}
@@ -261,18 +263,6 @@ ${formulaNote}${encodingNote}${warningsNote}${attachmentNote}- Image mirror fail
   };
 }
 
-async function availableReferenceTarget(rawDir, date, noteSlug) {
-  let filename = `${date}--${noteSlug}.md`;
-  let target = path.join(rawDir, filename);
-  let counter = 2;
-  while (await exists(target)) {
-    filename = `${date}--${noteSlug}-${counter}.md`;
-    target = path.join(rawDir, filename);
-    counter += 1;
-  }
-  return target;
-}
-
 export function inferCapturedTitle({ html = "", markdown = "", sourceUrl = "" } = {}) {
   const candidates = [];
   for (const tag of String(html).match(/<meta\b[^>]*>/gi) || []) {
@@ -329,7 +319,7 @@ function compactPageList(pages) {
   return Array.isArray(pages) ? compactPageRanges(pages, 0) : "";
 }
 
-async function saveSnapshot({ vault, rawBase, url, snapshotFile, snapshotReference, shouldSnapshot, fetchMaxBytes, validateUrl }) {
+async function saveSnapshot({ vault, rawBase, url, sourceType, originalFilename, snapshotFile, snapshotReference, shouldSnapshot, fetchMaxBytes, validateUrl, inferTitleFromSource }) {
   const snapshotsDir = path.join(vault, "references", "originals");
   await fs.mkdir(snapshotsDir, { recursive: true });
   if (snapshotReference) {
@@ -347,13 +337,15 @@ async function saveSnapshot({ vault, rawBase, url, snapshotFile, snapshotReferen
   if (snapshotFile) {
     const resolved = path.resolve(snapshotFile);
     const ext = path.extname(resolved) || ".bin";
-    const target = path.join(snapshotsDir, `${rawBase}${ext}`);
-    await fs.copyFile(resolved, target);
-    const buffer = await fs.readFile(target);
+    const buffer = await fs.readFile(resolved);
+    const sourceTitle = inferTitleFromSource ? inferCapturedTitle({ html: /html?/i.test(ext) ? buffer.toString("utf8") : "", markdown: contentTypeForExtension(ext).startsWith("text/") ? buffer.toString("utf8") : "", sourceUrl: url }) : "";
+    const filename = sourceType === "webpage" ? `${referenceFilename(sourceTitle || rawBase)}${ext}` : originalFilename || path.basename(resolved);
+    const target = await preserveNamedOriginal(snapshotsDir, filename, { buffer });
     return {
       path: path.relative(vault, target).replace(/\\/g, "/"),
       buffer,
       contentType: contentTypeForExtension(ext),
+      sourceTitle: sourceTitle || undefined,
       method: "snapshot-file"
     };
   }
@@ -366,8 +358,8 @@ async function saveSnapshot({ vault, rawBase, url, snapshotFile, snapshotReferen
       sourceTitle = inferCapturedTitle({ html, markdown: capturedHtmlToMarkdown(html, { sourceUrl: url }), sourceUrl: url });
       buffer = (await createOfflineHtml(html, { sourceUrl: url, title: sourceTitle })).buffer;
     }
-    const target = path.join(snapshotsDir, `${rawBase}${extensionForResponse(url, contentType)}`);
-    await fs.writeFile(target, buffer);
+    const filename = `${referenceFilename((inferTitleFromSource && sourceTitle) || rawBase)}${extensionForResponse(url, contentType)}`;
+    const target = await preserveNamedOriginal(snapshotsDir, filename, { buffer });
     return {
       path: path.relative(vault, target).replace(/\\/g, "/"),
       buffer,

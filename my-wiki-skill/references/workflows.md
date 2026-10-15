@@ -77,6 +77,7 @@ Galaxy packages use names rather than package IDs or galaxy IDs. The package sch
 ## Reference Storage
 
 - Keep source notes directly in `references/sources/`; do not add classification subdirectories.
+- Preserve uploaded filenames in `references/originals/`. Name References after the document title, defaulting to the original filename without its extension; use the article title for webpage References and offline originals. Do not add capture-date, sequence, or version prefixes; capture times belong in metadata and document versions belong in version history. Keep dates that are part of the author's original filename. Sanitize only filesystem-unsafe characters, and use a collision suffix only when distinct documents would otherwise overwrite one another.
 - Keep mirrored images and `image-index.json` in `references/assets/<source>/`; the source-level directory is required to prevent images from different articles mixing.
 - Keep snapshots and binary originals directly in `references/originals/`; encode source identity in the filename when needed. A Reference with no `source_url`, especially a PDF or local attachment, must retain a snapshot field pointing to its original file.
 - Treat source classifications such as `collection` as optional metadata only. They must not control file paths or Concept relationships.

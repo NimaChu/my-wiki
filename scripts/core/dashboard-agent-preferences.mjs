@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 const PROVIDERS = new Set(["opencode", "qoder", "codex", "claude"]);
-const ANSWER_PROVIDERS = new Set([...PROVIDERS, "deepseek-api"]);
+const ANSWER_PROVIDERS = new Set([...PROVIDERS, "deepseek-api", "tencent-token-plan-api"]);
 const pendingWrites = new Map();
 
 export function emptyDashboardAgentPreferences() {

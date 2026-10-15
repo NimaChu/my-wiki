@@ -1640,7 +1640,7 @@ h3 {
 
 .quick-notes-main {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
 }
@@ -1664,10 +1664,12 @@ h3 {
 .quick-notes-list-header > strong {
   color: var(--tone-aeb6b7);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .quick-notes-list-header > button {
   display: grid;
+  flex: none;
   width: 30px;
   height: 30px;
   place-items: center;
@@ -1682,11 +1684,21 @@ h3 {
   display: grid;
   width: 100%;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) 28px;
+  grid-template-columns: 16px minmax(0, 1fr) 24px 24px 28px;
   align-items: center;
   gap: 2px;
   border-radius: 6px;
   background: transparent;
+  cursor: grab;
+}
+
+.quick-note-list-item.is-dragging { opacity: 0.45; }
+.quick-note-list-item.is-drop-target { outline: 1px dashed var(--tone-7f898a); }
+
+.quick-note-drag-handle {
+  margin-left: 2px;
+  color: var(--tone-7f898a);
+  pointer-events: none;
 }
 
 .quick-note-list-open {
@@ -1718,6 +1730,11 @@ h3 {
 .quick-note-list-open strong { font-size: 12px; }
 .quick-note-list-open span,
 .quick-notes-list > p { color: var(--tone-7f898a); font-size: 11px; }
+.quick-note-ingestion { display: flex; align-items: center; gap: 3px; min-width: 0; color: var(--tone-7f898a); font-size: 11px; }
+.quick-note-ingestion svg { flex: none; }
+.quick-note-ingestion span { min-width: 0; color: inherit; }
+.quick-note-ingestion.is-ingested { color: var(--tone-8fc19d); }
+.quick-note-ingestion.is-changed { color: var(--tone-aeb6b7); }
 .quick-notes-list > p { padding: 4px 7px; }
 
 .quick-note-list-delete {
@@ -1733,6 +1750,25 @@ h3 {
   opacity: 0;
   transition: opacity 120ms ease, background-color 120ms ease;
 }
+
+.quick-note-list-move {
+  display: grid;
+  width: 24px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--tone-aeb6b7);
+  cursor: pointer;
+}
+
+.quick-note-list-move:hover:not(:disabled),
+.quick-note-list-move:focus-visible {
+  background: rgba(104, 166, 161, 0.16);
+}
+
+.quick-note-list-move:disabled { opacity: 0.3; cursor: default; }
 
 .quick-note-list-item:hover .quick-note-list-delete,
 .quick-note-list-item:focus-within .quick-note-list-delete,
@@ -4432,7 +4468,7 @@ h3 {
   }
 
   .quick-notes-main {
-    grid-template-columns: 92px minmax(0, 1fr);
+    grid-template-columns: 132px minmax(0, 1fr);
   }
 
   .quick-notes-list {
@@ -4443,6 +4479,15 @@ h3 {
   .quick-note-list-open span {
     display: none;
   }
+
+  .quick-notes-list-header { gap: 3px; }
+  .quick-note-list-item {
+    grid-template-columns: repeat(3, 24px) minmax(0, 1fr);
+    grid-template-rows: auto 28px;
+  }
+
+  .quick-note-list-item .quick-note-drag-handle { display: none; }
+  .quick-note-list-item .quick-note-list-open { grid-column: 1 / -1; }
 
   .quick-note-list-delete {
     opacity: 1;

@@ -22,7 +22,7 @@ import { reextractSources } from "./reextract-source.mjs";
 import { exportUniverse } from "./export-universe.mjs";
 import { listGalaxyTrash, moveGalaxyToTrash, purgeGalaxyTrash, restoreGalaxyFromTrash } from "./galaxy-trash.mjs";
 import { importUniverse } from "./import-universe.mjs";
-import { createLocalNoteBundle, deleteLocalNote, isLocalNotePath, listLocalNotes, saveLocalNoteBundle } from "./note-service.mjs";
+import { createLocalNoteBundle, deleteLocalNote, isLocalNotePath, listOrderedLocalNotes, localNoteCapture, recordLocalNoteCapture, saveLocalNoteBundle, saveLocalNoteOrder } from "./note-service.mjs";
 import { exportDriveOriginals, listOriginalsDrive, renameOriginalsDriveGalaxy, resolveDriveOriginal, updateOriginalsDrive } from "./originals-drive.mjs";
 import { sendRevalidatedJson } from "./http-json.mjs";
 import { originalPreview, previewPreparationStatus } from "./original-preview.mjs";
@@ -208,6 +208,7 @@ export function createDashboardApi({
   const extractionTasks = createTaskLane(EXTRACTION_TASK_CONCURRENCY);
   const agentTasks = createTaskLane(AGENT_TASK_CONCURRENCY);
   const pendingUploads = new Map();
+  const noteCaptureLocks = new Set();
   const recoveredCaptureVaults = new Map();
 
   const queueFileCapture = async ({
@@ -271,6 +272,7 @@ export function createDashboardApi({
             job.meta.phase = "extracting";
             job.meta.progress = { phase: "extracting", current: 0, total: 0, percent: null, message: "Preparing document extraction." };
             await writeCaptureReceipt(vault, receipt);
+            if (isLocalNotePath(sourcePath) && /\.zip$/i.test(receipt.snapshotReference)) await recordLocalNoteCapture(vault, sourcePath, receipt.snapshotReference);
           },
           onProgress: (progress) => {
             job.meta.phase = String(progress?.phase || "extracting");
@@ -303,7 +305,8 @@ export function createDashboardApi({
   const assertVersionIdle = (vault, original, paths, exceptId = "") => {
     if ([...jobs.values()].some((job) => job.vault === vault && job.id !== exceptId && isActiveJob(job) && (job.meta.originalPath === original || job.meta.snapshotPath === original || rawJobPaths(job).some((item) => paths.some((value) => normalizeNoteReference(value) === normalizeNoteReference(item)))))) throw httpError(409, "This document already has an active upload, extraction, repair or distillation task");
   };
-  const queueDocumentVersion = async ({ vault, original, filename = "", temporary = "", sourceUrl = "", restoreId = "", id = "", committed = null, createdAt = "" }) => {
+  const queueDocumentVersion = async ({ vault, original, filename = "", temporary = "", sourceUrl = "", restoreId = "", localNotePath = "", id = "", committed = null, createdAt = "" }) => {
+    if (localNotePath && !isLocalNotePath(localNotePath)) throw httpError(400, "Invalid local note path");
     if (sourceUrl) {
       if (!/\.html?$/i.test(original) || restoreId) throw httpError(400, "URL updates are only supported for HTML originals");
       try { sourceUrl = validateVikiWebUrl(sourceUrl).href; }
@@ -315,9 +318,10 @@ export function createDashboardApi({
     assertVersionIdle(vault, original, paths);
     const job = createJob("document-version", { originalPath: original, snapshotPath: original, paths, filename, title: context.references[0]?.title || filename || path.basename(original), action: "extract", progress: { phase: "archiving", current: 0, total: 1, percent: null, message: "Archiving document history." } }, vault, { id, createdAt });
     job.meta.documentVersion = String(context.references[0]?.frontmatter.document_version || "");
+    job.meta.localNotePath = localNotePath;
     if (sourceUrl && !temporary) temporary = resolveCaptureTemporary(vault, `.my-wiki/uploads/${job.id}-webpage${path.extname(original).toLowerCase()}`);
     job.meta.sourceUrl = sourceUrl;
-    const receipt = { id: job.id, original, filename, temporary: temporary ? slash(path.relative(vault, temporary)) : "", sourceUrl, restoreId, committed, createdAt: job.createdAt };
+    const receipt = { id: job.id, original, filename, temporary: temporary ? slash(path.relative(vault, temporary)) : "", sourceUrl, restoreId, localNotePath, committed, createdAt: job.createdAt };
     await writeVersionReceipt(vault, receipt);
     extractionTasks.enqueue(job, `version:${original}`, async () => {
       try {
@@ -341,6 +345,13 @@ export function createDashboardApi({
         job.meta.documentVersion = result.id;
         job.meta.paths = result.paths;
         job.meta.title = result.title;
+        if (localNotePath) {
+          await recordLocalNoteCapture(vault, localNotePath, original);
+          for (const source of result.paths) {
+            const file = await resolveMarkdownVaultFile(vault, source);
+            await fs.writeFile(file, upsertFrontmatterValues(await fs.readFile(file, "utf8"), { local_note_path: localNotePath }), "utf8");
+          }
+        }
         await refreshDashboardGraph(dashboardRoot, vault);
         if (!result.reusable) {
           const errors = [];
@@ -366,6 +377,18 @@ export function createDashboardApi({
       }
     });
     return job;
+  };
+
+  const noteJobs = (vault, notePath) => [...jobs.values()].filter(job => job.vault === vault &&
+    ((job.type === "capture-file" && job.meta.sourcePath === notePath) || (job.type === "document-version" && job.meta.localNotePath === notePath)))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const notesView = async (vault, suppliedView = null) => {
+    const view = suppliedView || await listOrderedLocalNotes(vault);
+    return { notes: view.notes.map(note => {
+      const job = noteJobs(vault, note.path)[0];
+      return job && (isActiveJob(job) || job.status === "failed")
+        ? { ...note, captureJob: { id: job.id, status: job.status, updating: job.type === "document-version", error: job.error || "" } } : note;
+    }) };
   };
 
   const maintenanceItems = async (vault) => {
@@ -888,7 +911,15 @@ export function createDashboardApi({
         return true;
       }
       if (requestUrl.pathname === "/api/v1/notes" && req.method === "GET") {
-        sendJson(res, 200, { notes: await listLocalNotes(vault) });
+        sendJson(res, 200, await notesView(vault));
+        return true;
+      }
+      if (requestUrl.pathname === "/api/v1/notes/order" && req.method === "PUT") {
+        try {
+          sendJson(res, 200, await notesView(vault, await saveLocalNoteOrder(vault, await readJson(req))));
+        } catch (error) {
+          throw httpError(/changed while sorting/i.test(error.message || "") ? 409 : 400, error.message || String(error));
+        }
         return true;
       }
       if (requestUrl.pathname === "/api/v1/notes" && req.method === "DELETE") {
@@ -936,23 +967,37 @@ export function createDashboardApi({
         const body = await readJson(req);
         const notePath = String(body.path || "");
         if (!isLocalNotePath(notePath)) throw httpError(400, "Invalid local note path");
-        const bundle = await createLocalNoteBundle(vault, notePath);
-        const title = String(body.title || "Quick note").trim().slice(0, 1000) || "Quick note";
-        const filename = `${safeFilename(title).replace(/\.zip$/i, "") || "quick-note"}.zip`;
-        const uploadRoot = path.join(vault, ".my-wiki", "uploads");
-        await fs.mkdir(uploadRoot, { recursive: true });
-        const temporary = path.join(uploadRoot, `${randomUUID()}-${filename}`);
-        await fs.writeFile(temporary, bundle, { flag: "wx" });
-        const job = await queueFileCapture({
-          vault,
-          temporary,
-          filename,
-          title,
-          collection: String(body.collection || "").trim(),
-          suggestedUniverse: String(body.suggestedUniverse || "").trim(),
-          sourcePath: notePath
-        });
-        sendJson(res, 202, publicJob(job));
+        const lock = `${vault}:${notePath}`;
+        if (noteCaptureLocks.has(lock)) throw httpError(409, "This note is being submitted");
+        noteCaptureLocks.add(lock);
+        let temporary;
+        try {
+          const active = noteJobs(vault, notePath).find(isActiveJob);
+          if (active) { sendJson(res, 202, publicJob(active)); return true; }
+          const note = await readMarkdownDocument(vault, notePath);
+          const ingestion = await localNoteCapture(vault, notePath);
+          if (ingestion && !ingestion.changed) throw httpError(409, "This note already matches the captured version");
+          const bundle = await createLocalNoteBundle(vault, notePath);
+          const title = note.title || "Quick note";
+          const filename = `${safeFilename(title).replace(/\.zip$/i, "") || "quick-note"}.zip`;
+          const uploadRoot = path.join(vault, ".my-wiki", "uploads");
+          await fs.mkdir(uploadRoot, { recursive: true });
+          temporary = path.join(uploadRoot, `${randomUUID()}-${filename}`);
+          await fs.writeFile(temporary, bundle, { flag: "wx" });
+          const job = ingestion ? await queueDocumentVersion({ vault, original: ingestion.originalPath, filename, temporary, localNotePath: notePath }) : await queueFileCapture({
+            vault,
+            temporary,
+            filename,
+            title,
+            collection: String(body.collection || "").trim(),
+            suggestedUniverse: String(body.suggestedUniverse || "").trim(),
+            sourcePath: notePath
+          });
+          sendJson(res, 202, publicJob(job));
+        } catch (error) {
+          if (temporary) await fs.rm(temporary, { force: true });
+          throw error;
+        } finally { noteCaptureLocks.delete(lock); }
         return true;
       }
       if (["/api/v1/inbox", "/api/v1/maintenance-queue"].includes(requestUrl.pathname) && req.method === "GET") {
@@ -1186,7 +1231,8 @@ export function createDashboardApi({
         ensureAgentIdle(activeAgentQueries.get(vault) || "", "query");
         const body = await readJson(req);
         const requestedProvider = String(body.provider || "").trim().toLowerCase();
-        const answerRunner = requestedProvider === "deepseek-api" ? vikiApiRunner : agentRunner;
+        const apiExecution = requestedProvider.endsWith("-api");
+        const answerRunner = apiExecution ? vikiApiRunner : agentRunner;
         const info = await requireAgent(answerRunner, requestedProvider);
         const model = selectAgentModel(info, body.model);
         const question = String(body.question || "").trim();
@@ -1214,7 +1260,7 @@ export function createDashboardApi({
           webSearch,
           galaxies: galaxyScope.names,
           allGalaxies: galaxyScope.all,
-          performance: { transport: requestedProvider === "deepseek-api" ? "api" : info.provider === "opencode" ? "server" : "cli" },
+          performance: { transport: apiExecution ? "api" : info.provider === "opencode" ? "server" : "cli" },
           question: question.slice(0, 180)
         }, vault);
         job.abortController = new AbortController();
@@ -1223,7 +1269,7 @@ export function createDashboardApi({
         runJob(job, async () => {
           let scopedWorkspace;
           try {
-            const retrieval = requestedProvider === "deepseek-api" ? await createVikiRetrieval({ vault,
+            const retrieval = apiExecution ? await createVikiRetrieval({ vault,
               nodes: (await readDashboardGraph(dashboardRoot, vault))?.nodes || [],
               allowedPaths: galaxyScope.allowedPaths, imagePaths: vikiScopeImagePaths }) : null;
             scopedWorkspace = retrieval ? { vault, cleanup: async () => {} }
@@ -1233,7 +1279,7 @@ export function createDashboardApi({
               model,
               vault: scopedWorkspace.vault,
               mode: "query",
-              prompt: answerPrompt(scopedWorkspace.vault, question, history, language, webSearch, galaxyScope, requestedProvider === "deepseek-api" ? "markdown" : "structured"),
+              prompt: answerPrompt(scopedWorkspace.vault, question, history, language, webSearch, galaxyScope, apiExecution ? "markdown" : "structured"),
               schema: answerSchema,
               question, history, retrieval, scopedQuery: true,
               allowWeb: webSearch,

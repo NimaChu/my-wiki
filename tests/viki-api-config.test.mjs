@@ -16,12 +16,13 @@ async function fixture(t) {
 
 test("API settings keep keys private, preserve unrelated configuration and persist without restart", async (t) => {
   const { env } = await fixture(t);
-  assert.equal((await publicVikiApiSettings(env)).configured, false);
+  assert.ok((await publicVikiApiSettings(env)).providers.every((item) => !item.configured));
   const key = "fixture-key-not-a-real-credential";
   const saved = await updateVikiApiSettings({ apiKey: key, model: "deepseek-v4-pro" }, env);
-  assert.equal(saved.configured, true);
-  assert.equal(saved.keySource, "file");
-  assert.equal(saved.model, "deepseek-v4-pro");
+  const deepseek = saved.providers.find((item) => item.provider === "deepseek-api");
+  assert.equal(deepseek.configured, true);
+  assert.equal(deepseek.keySource, "file");
+  assert.equal(deepseek.model, "deepseek-v4-pro");
   assert.ok(!JSON.stringify(saved).includes(key));
   const file = env.MY_WIKI_PROVIDERS_FILE;
   if (process.platform !== "win32") assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
@@ -36,20 +37,38 @@ test("API settings keep keys private, preserve unrelated configuration and persi
   assert.ok(!JSON.stringify(await runner.info()).includes(key));
   await updateVikiApiSettings({ removeKey: true }, env);
   assert.equal((await runner.info()).available, false);
-  assert.equal((await publicVikiApiSettings(env)).keySource, "none");
+  assert.equal((await publicVikiApiSettings(env)).providers.find((item) => item.provider === "deepseek-api").keySource, "none");
+});
+
+test("Tencent Token Plan is an independent API provider with regional endpoints and models", async (t) => {
+  const { env } = await fixture(t);
+  const key = "sk-tp-fixture-not-a-real-key";
+  const saved = await updateVikiApiSettings({ provider: "tencent-token-plan-api", apiKey: key,
+    model: "glm-5.3-flash", region: "singapore", reasoningEffort: "max" }, env);
+  const tokenPlan = saved.providers.find((item) => item.provider === "tencent-token-plan-api");
+  assert.equal(tokenPlan.configured, true);
+  assert.equal(tokenPlan.model, "glm-5.3-flash");
+  assert.equal(tokenPlan.region, "singapore");
+  assert.ok(tokenPlan.models.some((item) => item.id === "auto"));
+  const config = await readVikiApiConfig(env, "tencent-token-plan-api");
+  assert.equal(config.apiKey, key);
+  assert.equal(config.endpoint, "https://tokenhub-intl.tencentmaas.com/plan/v3/chat/completions");
+  await updateVikiApiSettings({ provider: "deepseek-api", apiKey: "deepseek-fixture-key" }, env);
+  const providers = (await createVikiApiRunner({ env }).info()).providers;
+  assert.deepEqual(providers.map((item) => item.provider), ["deepseek-api", "tencent-token-plan-api"]);
 });
 
 test("API settings validate mutations and respect environment-managed credentials", async (t) => {
   const { env } = await fixture(t);
   const environment = { ...env, DEEPSEEK_API_KEY: "environment-fixture-key" };
-  assert.equal((await publicVikiApiSettings(environment)).keySource, "environment");
+  assert.equal((await publicVikiApiSettings(environment)).providers.find((item) => item.provider === "deepseek-api").keySource, "environment");
   for (const patch of [{ apiKey: "replacement" }, { removeKey: true }]) await assert.rejects(updateVikiApiSettings(patch, environment), { status: 409 });
-  for (const patch of [{ apiKey: "bad\nvalue" }, { model: "unknown" }, { reasoningEffort: "invalid" }, { removeKey: "true" }, { baseURL: "http://localhost" }, { apiKey: "replacement", removeKey: true }]) {
+  for (const patch of [{ apiKey: "bad\nvalue" }, { model: "unknown" }, { reasoningEffort: "invalid" }, { removeKey: "true" }, { baseURL: "http://localhost" }, { provider: "unknown-api" }, { provider: "tencent-token-plan-api", region: "unknown" }, { apiKey: "replacement", removeKey: true }]) {
     await assert.rejects(updateVikiApiSettings(patch, env), { status: 400 });
   }
   await updateVikiApiSettings({ reasoningEffort: "max" }, environment);
   assert.equal((await readVikiApiConfig(environment)).apiKey, environment.DEEPSEEK_API_KEY);
-  assert.equal((await publicVikiApiSettings(environment)).reasoningEffort, "max");
+  assert.equal((await publicVikiApiSettings(environment)).providers.find((item) => item.provider === "deepseek-api").reasoningEffort, "max");
   assert.ok(!(await fs.readFile(env.MY_WIKI_PROVIDERS_FILE, "utf8")).includes(environment.DEEPSEEK_API_KEY));
 });
 
@@ -77,8 +96,9 @@ test("API configuration requires owner authorization, session token and same-ori
   assert.equal(saved.status, 200);
   assert.ok(!(await saved.text()).includes("http-fixture-key"));
   const data = await (await fetch(endpoint, { headers })).json();
-  assert.equal(data.configured, true);
-  assert.equal(data.model, "deepseek-v4-pro");
+  const deepseek = data.providers.find((item) => item.provider === "deepseek-api");
+  assert.equal(deepseek.configured, true);
+  assert.equal(deepseek.model, "deepseek-v4-pro");
   assert.equal(data.apiKey, undefined);
   const agent = await (await fetch(base + "/api/v1/agent", { headers })).json();
   assert.equal(agent.answerProviders[0].executionMode, "api");

@@ -8,6 +8,7 @@ The existing Codex, Qoder and Claude answer paths still deliver completed answer
 | --- | --- | --- | --- |
 | OpenCode Server | A temporary, password-protected loopback `opencode serve` process per question | My Wiki's private stdio MCP read tools, using a scoped snapshot | Existing OpenCode login, providers and models |
 | DeepSeek API | A bounded tool loop inside the My Wiki service; no Agent CLI process | My Wiki keyword retrieval, paginated document reading and image inspection | Private server-side DeepSeek API key |
+| Tencent Cloud Token Plan | The same bounded API agent over Token Plan's OpenAI-compatible Chat Completions endpoint | My Wiki keyword retrieval, paginated document reading and supported image inspection | Private server-side Token Plan key, region and model |
 
 The API path is an agent, not a single prompt containing the entire vault. It
 prefetches up to three relevant documents, then allows up to three additional
@@ -22,13 +23,24 @@ work than this initial bounded path supports.
 
 ## Private API Configuration
 
-Set `DEEPSEEK_API_KEY` in the service environment, or create a private JSON file:
+Use **Settings > API configuration** for normal setup. Each API provider keeps an
+independent key and model. Saving a configured provider also selects it for the
+next Viki turn. Keys remain write-only and server-side.
+
+For service-managed deployments, set `DEEPSEEK_API_KEY` and/or
+`TENCENT_TOKEN_PLAN_API_KEY` in the environment. The equivalent private JSON is:
 
 ```json
 {
   "deepseek": {
     "apiKey": "YOUR_PRIVATE_KEY",
     "model": "deepseek-flash",
+    "reasoningEffort": "high"
+  },
+  "tencentTokenPlan": {
+    "apiKey": "YOUR_TOKEN_PLAN_KEY",
+    "model": "auto",
+    "region": "guangzhou",
     "reasoningEffort": "high"
   }
 }
@@ -40,28 +52,32 @@ the application repository and vault. Restrict the directory/file to the server
 user, for example modes `0700`/`0600` on Unix or equivalent Windows ACLs. Do not
 commit this file, bundle it with a galaxy, or put a key in browser storage.
 
-The API option appears when a key is configured. Configuration presence does not
+An API option appears when its key is configured. Configuration presence does not
 prove a valid key or sufficient balance; the actual request reports authentication,
 balance and rate-limit errors. Keys are never returned by the provider catalog.
 Models currently exposed are `deepseek-flash` (text and image input) and
 `deepseek-v4-pro` (text input). The server uses high thinking by default; `low`,
 `high` and `max` are accepted private configuration values.
 
-Use **Settings > API configuration** to update the supported DeepSeek connection,
+Tencent Token Plan Enterprise defaults to its `auto` model and Guangzhou endpoint.
+Singapore can be selected for a Singapore-region subscription. Its model catalog
+follows Tencent Cloud's Enterprise Professional list; the API key's own model
+allowlist still determines which selections can run.
+
+Use **Settings > API configuration** to update the provider connection, region,
 default model and reasoning effort. Only the server owner (or a local user) can
 manage this configuration; keys are write-only through the browser and stored in
 the private server configuration file. A blank key keeps the saved key. Keys
 provided by the service environment cannot be replaced or removed in the UI.
 
-Use **Settings > Viki settings** to select **API > DeepSeek API** or
+Use **Settings > Viki settings** to select **API > DeepSeek API / Tencent Cloud Token Plan** or
 **CLI > OpenCode Server / Codex / ...**. Viki's chat toolbar only selects the
 model for that configured service or tool, directly from a menu of actual model
 names without a separate default-model entry. Both compact and full-screen chat
 keep galaxy scope, web search and model selection inside the composer. Existing
 default selections resolve to the configured provider's actual default model.
-OpenCode still uses the Server
-streaming transport. Existing selections are preserved; configuring an API does
-not select it automatically. Unavailable saved services are not silently replaced.
+OpenCode still uses the Server streaming transport. Existing selections are
+preserved; unavailable saved services are not silently replaced.
 
 **Settings > Repair agent settings** and **Settings > Distillation agent settings**
 each select a CLI and model. The maintenance queue no longer has inline settings.
@@ -70,7 +86,8 @@ updates preserve the other tools, models and task settings. Changing settings
 during a question or maintenance task applies only to subsequent tasks.
 
 Direct API calls send the question, bounded conversation context, selected
-evidence and any explicitly inspected image to DeepSeek, with normal API billing.
+evidence and any explicitly inspected image to the selected API provider, with
+that provider's normal billing or subscription deduction.
 This removes the CLI runtime, not the cloud model or its data-processing boundary.
 
 ## Streaming And Lifecycle
@@ -98,7 +115,7 @@ finalized from the existing evidence; if that tool-free JSON completion is also
 malformed, it gets at most one additional completion attempt. No retrieval is
 repeated and no leaked tool markup is executed. This bounded format recovery can
 incur an extra API charge (at most five requests per question). Metrics include
-`finalizationAttempts`; terminal errors name DeepSeek API rather than a local CLI.
+`finalizationAttempts`; terminal errors name the selected API provider rather than a local CLI.
 Failed turns retain the reported error beside the incomplete answer, including
 after a page reload. Dangling captured-source footnotes are omitted from displayed
 and finalized answers; the model supplies citations separately in its sources list.

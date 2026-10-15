@@ -112,7 +112,8 @@ const copy = {
     galaxyCount: "galaxies",
     user: "User",
     assistant: "Viki",
-    retry: "Please try again."
+    retry: "Please try again.",
+    apiInsufficientBalance: "DeepSeek API has insufficient balance. Recharge the account or switch Viki to CLI in Settings."
   },
   zh: {
     companion: "知识伙伴",
@@ -171,7 +172,8 @@ const copy = {
     galaxyCount: "个星系",
     user: "用户",
     assistant: "Viki",
-    retry: "请稍后重试。"
+    retry: "请稍后重试。",
+    apiInsufficientBalance: "DeepSeek API 余额不足。请充值，或在设置中将 Viki 切换为 CLI。"
   }
 } as const;
 
@@ -586,12 +588,13 @@ export function Viki({ language, onOpenDocument, standalone = false }: { languag
         });
       } else {
         const partial = complete.stream?.text || latest.text;
+        const failure = complete.status === "failed" ? answerFailureMessage(complete.error, l) : "";
         appendConversationMessage(request.conversationId, {
           id: complete.id, role: "assistant", contextExcluded: true,
           content: [partial, complete.status === "cancelled" ? l.paused : l.incomplete,
-            complete.status === "failed" && complete.error ? `${l.failureReason}: ${complete.error}` : ""].filter(Boolean).join("\n\n")
+            failure ? `${l.failureReason}: ${failure}` : ""].filter(Boolean).join("\n\n")
         });
-        if (complete.status === "failed") setError(`${complete.error} ${l.retry}`, request.conversationId);
+        if (complete.status === "failed") setError("", request.conversationId);
       }
       const nextAgent = await localApi.vikiAgent().catch(() => null);
       if (nextAgent && requestVersionRef.current === requestVersion) setAgent(nextAgent);
@@ -1899,4 +1902,10 @@ function ChatMarkdown({
 
 function errorMessage(value: unknown) {
   return value instanceof Error ? value.message : String(value);
+}
+
+function answerFailureMessage(value: unknown, labels: { retry: string; apiInsufficientBalance: string }) {
+  const message = errorMessage(value).trim();
+  if (/^DeepSeek API HTTP 402\b/i.test(message)) return labels.apiInsufficientBalance;
+  return `${message} ${labels.retry}`.trim();
 }

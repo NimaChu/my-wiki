@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { ingestLocalFile, isIgnoredLocalEntry } from "../scripts/core/local-ingest.mjs";
 import { captureSource } from "../scripts/core/capture-service.mjs";
+import { referenceFilename } from "../scripts/core/reference-filenames.mjs";
 
 test("local ingest ignores operating-system and dependency metadata", () => {
   for (const value of [
@@ -94,4 +95,25 @@ test("captured raw evidence preserves an optional maintenance galaxy suggestion"
   assert.match(note, /^suggested_universe: "数学"$/m);
   assert.match(note, /^- Suggested galaxy: 数学$/m);
   assert.equal(result.suggestedUniverse, "数学");
+});
+
+test("local capture retains original filenames including authored dates and handles collisions", async (context) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "my-wiki-original-name-"));
+  const vault = path.join(root, "vault");
+  const filename = "2026.09.23 提示词的魔法.txt";
+  const upload = path.join(root, filename);
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(upload, "First original evidence contains substantive content.");
+  const first = (await ingestLocalFile({ vault, file: upload, filename, dependencyRoot: process.cwd() })).items[0];
+  await writeFile(upload, "Second original evidence contains different substantive content.");
+  const second = (await ingestLocalFile({ vault, file: upload, filename, dependencyRoot: process.cwd() })).items[0];
+  assert.equal(first.vaultRelative, "references/sources/2026.09.23 提示词的魔法.md");
+  assert.equal(first.snapshot, `references/originals/${filename}`);
+  assert.equal(second.vaultRelative, "references/sources/2026.09.23 提示词的魔法 (2).md");
+  assert.equal(second.snapshot, "references/originals/2026.09.23 提示词的魔法 (2).txt");
+  assert.match(await readFile(path.join(vault, first.snapshot), "utf8"), /^First original/);
+  assert.match(await readFile(path.join(vault, second.snapshot), "utf8"), /^Second original/);
+  assert.equal(referenceFilename("C:\\uploads\\CON.txt"), "_CON.txt");
+  assert.equal(referenceFilename("folder/Title: a study?.pdf"), "Title- a study-.pdf");
+  assert.ok(Buffer.byteLength(referenceFilename("数学".repeat(100) + ".pdf"), "utf8") <= 200);
 });

@@ -17,6 +17,7 @@ Without a saved remote connection, normal My Wiki, knowledge-base, Dashboard, an
 | Local CLI syntax and Dashboard launch commands | [Local commands](references/commands.md) |
 | Query or answer from knowledge | [Query workflow](references/workflows.md#query) |
 | Capture a URL, document, folder, or image bundle | [Ingest workflow](references/workflows.md#ingest) |
+| Create, import, export, delete, or ingest a quick note | [Quick notes](references/quick-notes.md) |
 | Distill, repair, or inspect knowledge health | [Maintenance workflow](references/workflows.md#maintain) |
 | Galaxy naming, Concept/Reference structure, and OKF metadata | [Knowledge model](references/knowledge-model.md) |
 | Evidence gates, OCR quality, formula review, and closure | [Evidence rules](references/evidence-rules.md) |

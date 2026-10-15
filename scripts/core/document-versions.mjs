@@ -134,6 +134,7 @@ export async function historicalEvidence(vault, original, id) {
 
 function pendingSource(node, original, filename, version, hash) {
   const fm = { ...node.frontmatter };
+  if (/\.zip$/i.test(original) && !fm.zip_entry) fm.zip_entry = String(fm.original_filename || "").match(/\.zip#(.+)$/i)?.[1] || "";
   delete fm.image_index_path;
   for (const key of Object.keys(fm)) if (/^(extraction_|extracted_|snapshot_)/.test(key)) delete fm[key];
   Object.assign(fm, {

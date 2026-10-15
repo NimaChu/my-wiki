@@ -1541,6 +1541,42 @@ test("Viki binds a question to its dispatched provider and pauses only the match
   await aborted;
 });
 
+test("Viki routes Tencent Token Plan through the API harness", async (context) => {
+  const fixture = await createFixture(context);
+  let runOptions;
+  const vikiApiRunner = {
+    info: async () => ({ available: true, provider: "tencent-token-plan-api", defaultProvider: "tencent-token-plan-api",
+      providers: [{ provider: "tencent-token-plan-api", label: "Tencent Cloud Token Plan", defaultModel: "auto", models: [{ id: "auto", label: "Auto" }] }] }),
+    run: async (options) => {
+      runOptions = options;
+      return { answerMarkdown: "Token Plan answer", sources: [], images: [] };
+    }
+  };
+  const server = http.createServer(createDashboardApi({ dashboardRoot: fixture.dashboard, port: 0, vikiApiRunner,
+    agentRunner: { info: async () => ({ available: false, providers: [], message: "No CLI" }) } }));
+  context.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const session = await request(port, "GET", "/api/v1/session");
+  const auth = { "x-my-wiki-token": session.body.token };
+  const queued = await request(port, "POST", "/api/v1/agent/ask", { headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ question: "Explain", history: [], language: "en", provider: "tencent-token-plan-api", model: "auto", conversationId: "conversation_token_plan", webSearch: false }) });
+  assert.equal(queued.status, 202);
+  assert.equal(queued.body.meta.performance.transport, "api");
+  let completed;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    completed = await request(port, "GET", `/api/v1/jobs/${queued.body.id}`, { headers: auth });
+    if (completed.body.status === "complete") break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(completed.body.status, "complete");
+  assert.equal(completed.body.result.answerMarkdown, "Token Plan answer");
+  assert.equal(runOptions.provider, "tencent-token-plan-api");
+  assert.equal(runOptions.model, "auto");
+  assert.ok(runOptions.retrieval);
+  assert.match(runOptions.prompt, /clear, concise Markdown/);
+});
+
 test("Viki limits vault evidence to the selected knowledge galaxies", async (context) => {
   const fixture = await createFixture(context);
   const otherConcept = path.join(fixture.vault, "concepts", "math.md");

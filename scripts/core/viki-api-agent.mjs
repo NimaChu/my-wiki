@@ -19,6 +19,7 @@ const ANSWER_MAX_TOKENS = 64 * 1024;
 const METADATA_MAX_TOKENS = 2000;
 const MAX_ANSWER_CONTINUATIONS = 2;
 const MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
+const VISION_MODELS = new Set(["deepseek-flash", "glm-5.3-flash", "kimi-k3", "kimi-k2.7-code", "deepseek/deepseek-v4-flash-vision-exp"]);
 
 const leakedControlSyntax = (value) => /^\s*<[^>\n]*\bDSML\b/i.test(String(value || ""));
 const cleanUrl = (value) => String(value || "").trim().replace(/[),.;:!?\]}>，。；：！？]+$/u, "");
@@ -105,12 +106,11 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
     settings: () => publicVikiApiSettings(env),
     saveSettings: (patch) => updateVikiApiSettings(patch, env),
     async info() {
-      const provider = await vikiApiProviderInfo(env);
-      return { available: !!provider, ...(provider || {}), providers: provider ? [provider] : [] };
+      return await vikiApiProviderInfo(env) || { available: false, providers: [] };
     },
-    async run({ model, prompt, question, history = [], retrieval, allowWeb, signal, timeoutMs = 480000, onEvent = () => {} }) {
-      const config = await readVikiApiConfig(env);
-      if (!config.apiKey) throw new Error("DeepSeek API key is not configured on this server");
+    async run({ provider = "deepseek-api", model, prompt, question, history = [], retrieval, allowWeb, signal, timeoutMs = 480000, onEvent = () => {} }) {
+      const config = await readVikiApiConfig(env, provider);
+      if (!config.apiKey) throw new Error(`${config.label} key is not configured on this server`);
       const controller = new AbortController();
       const cancel = () => controller.abort(new Error("Viki request was cancelled"));
       signal?.addEventListener("abort", cancel, { once: true });
@@ -123,7 +123,7 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
       let toolCalls = 0;
       let evidenceChars = 0;
       const ledger = evidenceLedger();
-      const tools = [...coreTools.filter((tool) => tool.function.name !== "inspect_image" || (model || config.model) === "deepseek-flash"), ...(allowWeb ? webTools : [])];
+      const tools = [...coreTools.filter((tool) => tool.function.name !== "inspect_image" || VISION_MODELS.has(model || config.model)), ...(allowWeb ? webTools : [])];
       try {
         controller.signal.throwIfAborted();
         onEvent({ type: "status", phase: "reading" });
@@ -140,23 +140,24 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
           controller.signal.throwIfAborted();
           rounds++;
           onEvent({ type: "status", phase: mode === "metadata" ? "reading" : "thinking" });
-          const response = await fetcher("https://api.deepseek.com/chat/completions", {
+          const response = await fetcher(config.endpoint, {
             method: "POST", signal: controller.signal,
             headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
             body: JSON.stringify({ model: model || config.model, messages: requestMessages,
               ...(mode === "tools" ? { tools, tool_choice: "auto" } : mode === "metadata" ? { response_format: { type: "json_object" } } : {}),
-              stream: true, stream_options: { include_usage: true }, thinking: { type: "enabled" },
+              stream: true, stream_options: { include_usage: true },
+              ...(config.provider === "deepseek-api" ? { thinking: { type: "enabled" } } : {}),
               reasoning_effort: config.reasoningEffort, max_tokens: mode === "metadata" ? METADATA_MAX_TOKENS : ANSWER_MAX_TOKENS })
           });
           if (!response.ok) {
             await response.body?.cancel();
-            throw new Error(`DeepSeek API HTTP ${response.status}${response.status === 401 ? ": invalid API key" : response.status === 402 ? ": insufficient balance" : response.status === 429 ? ": rate limited" : ""}`);
+            throw new Error(`${config.label} HTTP ${response.status}${response.status === 401 ? ": invalid API key" : response.status === 402 ? ": insufficient balance" : response.status === 429 ? ": rate limited or quota exhausted" : ""}`);
           }
           let content = "", reasoning = "", finish = "", ended = false, published = false, blocked = false;
           const calls = new Map();
           await readAnswerEvents(response, (type, chunk) => {
             if (type === "end") { ended = true; return; }
-            if (chunk.error) throw new Error("DeepSeek API reported a generation error");
+            if (chunk.error) throw new Error(`${config.label} reported a generation error`);
             if (chunk.usage) {
               usage.promptTokens += chunk.usage.prompt_tokens || 0;
               usage.completionTokens += chunk.usage.completion_tokens || 0;
@@ -188,7 +189,7 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
             if (choice.finish_reason) finish = choice.finish_reason;
           });
           controller.signal.throwIfAborted();
-          if (!ended || !finish) throw new Error("DeepSeek stream disconnected before completion; please retry");
+          if (!ended || !finish) throw new Error(`${config.label} stream disconnected before completion; please retry`);
           if (mode !== "metadata" && !blocked && content && !published) {
             onEvent({ type: "status", phase: "generating" });
             onEvent({ type: "text", text: streamPrefix + content });
@@ -202,12 +203,12 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
           for (let segment = 0; segment <= MAX_ANSWER_CONTINUATIONS; segment++) {
             if (response.blocked || !response.content.trim()) return "";
             combined = joinContinuation(combined, response.content);
-            if (combined.length > MAX_RESPONSE_CHARS) throw new Error("DeepSeek answer exceeded the size limit");
+            if (combined.length > MAX_RESPONSE_CHARS) throw new Error(`${config.label} answer exceeded the size limit`);
             onEvent({ type: "text", text: combined });
             messages.push({ role: "assistant", content: response.content });
             if (response.finish === "stop") return combined;
-            if (response.finish !== "length") throw new Error("DeepSeek API returned an unexpected completion state");
-            if (segment === MAX_ANSWER_CONTINUATIONS) throw new Error("DeepSeek could not finish the answer after automatic continuation; narrow the requested output");
+            if (response.finish !== "length") throw new Error(`${config.label} returned an unexpected completion state`);
+            if (segment === MAX_ANSWER_CONTINUATIONS) throw new Error(`${config.label} could not finish the answer after automatic continuation; narrow the requested output`);
             messages.push({ role: "user", content: "Continue the same answer from the exact point where it was truncated. Do not restart, repeat earlier content, summarize, add a new heading, or close and reopen an unfinished Markdown code fence. Output only the continuation." });
             response = await request(messages, "answer", combined);
           }
@@ -226,7 +227,7 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
             }
             continue;
           }
-          if (response.finish !== "tool_calls" || !response.calls.size) throw new Error("DeepSeek API returned an unexpected completion state");
+          if (response.finish !== "tool_calls" || !response.calls.size) throw new Error(`${config.label} returned an unexpected completion state`);
           if (response.published) onEvent({ type: "text", text: "" });
           messages.push({ role: "assistant", content: response.content, reasoning_content: response.reasoning, tool_calls: [...response.calls.values()] });
           const roundImages = [];
@@ -282,7 +283,7 @@ export function createVikiApiRunner({ env = process.env, fetcher = fetch, search
             if (response.content) messages.push({ role: "assistant", content: response.content });
           }
         }
-        if (!answerMarkdown) throw new Error("DeepSeek API could not produce a usable Markdown answer; please retry");
+        if (!answerMarkdown) throw new Error(`${config.label} could not produce a usable Markdown answer; please retry`);
 
         let metadata = null;
         const catalog = ledger.catalog();

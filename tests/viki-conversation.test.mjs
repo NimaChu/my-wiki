@@ -220,7 +220,9 @@ test("Viki binds thinking, pause and errors to the selected conversation, includ
   assert.match(component, /\{conversationBusy \? \(\s*<div className="viki-thinking"/);
   assert.match(component, /aria-label=\{conversationBusy \? l\.pause : l\.send\}/);
   assert.match(component, /request\.conversationId !== conversation\.id\) return/);
-  assert.match(component, /setError\(`\$\{complete\.error\} \$\{l\.retry\}`, request\.conversationId\)/);
+  assert.match(component, /const failure = complete\.status === "failed" \? answerFailureMessage\(complete\.error, l\) : ""/);
+  assert.match(component, /if \(complete\.status === "failed"\) setError\("", request\.conversationId\)/);
+  assert.match(component, /DeepSeek API HTTP 402/);
   assert.match(component, /conversationErrors\[conversation\?\.id\]/);
   assert.doesNotMatch(component, /\{busy \? \(\s*<div className="viki-thinking"/);
 });

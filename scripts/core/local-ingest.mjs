@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { captureSource } from "./capture-service.mjs";
 import { extractLocalDocument, extractionFromText, sourceTypeForLocalFile } from "./document-extractor.mjs";
-import { exists, slugify } from "./wiki-lib.mjs";
+import { preserveNamedOriginal } from "./reference-filenames.mjs";
+import { isLocalNotePath } from "./note-service.mjs";
 
 const ZIP_ENTRY_LIMIT = Number(process.env.MY_WIKI_ZIP_ENTRY_LIMIT || 2000);
 const ZIP_EXPANDED_LIMIT = Number(process.env.MY_WIKI_ZIP_EXPANDED_LIMIT_BYTES || 500 * 1024 * 1024);
@@ -35,6 +36,7 @@ export async function ingestLocalFile({
       filename,
       collection,
       suggestedUniverse,
+      sourcePath,
       dependencyRoot,
       captureMethod: captureMethod.replace(/file$/, "zip"),
       snapshotReference,
@@ -113,6 +115,7 @@ export async function ingestZipBundle({
   filename = path.basename(file),
   collection = "",
   suggestedUniverse = "",
+  sourcePath = "",
   dependencyRoot,
   captureMethod = "agent-zip",
   snapshotReference = "",
@@ -125,7 +128,7 @@ export async function ingestZipBundle({
   if (typeof onSnapshot === "function") await onSnapshot(snapshot);
   reportProgress(onProgress, { phase: "extracting", percent: null, message: "Reading ZIP package structure." });
   try {
-    return await ingestPreservedZipBundle({ vault, filename, collection, suggestedUniverse, dependencyRoot, captureMethod, snapshot, onProgress });
+    return await ingestPreservedZipBundle({ vault, filename, collection, suggestedUniverse, sourcePath, dependencyRoot, captureMethod, snapshot, onProgress });
   } catch (error) {
     const message = cleanError(error);
     const result = await captureSource({
@@ -150,9 +153,9 @@ export async function ingestZipBundle({
   }
 }
 
-async function ingestPreservedZipBundle({ vault, filename, collection, suggestedUniverse, dependencyRoot, captureMethod, snapshot, onProgress = null }) {
+async function readMarkdownZip(file, dependencyRoot) {
   const JSZip = createRequire(path.resolve(dependencyRoot, "package.json"))("jszip");
-  const zip = await JSZip.loadAsync(await fs.readFile(snapshot.file), { checkCRC32: true, createFolders: false });
+  const zip = await JSZip.loadAsync(await fs.readFile(file), { checkCRC32: true, createFolders: false });
   const entries = Object.values(zip.files).filter((entry) => !entry.dir && !isIgnoredArchiveEntry(entry.name));
   if (entries.length > ZIP_ENTRY_LIMIT) throw new Error(`ZIP contains ${entries.length} files; the limit is ${ZIP_ENTRY_LIMIT}.`);
   for (const entry of entries) validateArchivePath(entry.name);
@@ -205,6 +208,18 @@ async function ingestPreservedZipBundle({ vault, filename, collection, suggested
     }
   }
 
+  return plans;
+}
+
+export async function extractMarkdownZipEntry({ file, entryName = "", dependencyRoot }) {
+  const plans = await readMarkdownZip(file, dependencyRoot);
+  const selected = entryName ? plans.find(plan => plan.markdownEntry.name === entryName) : plans.length === 1 ? plans[0] : null;
+  if (!selected) throw new Error("The original ZIP Markdown entry is missing or ambiguous");
+  return { ...selected.extracted, assets: selected.assets.map(({ references, name, buffer }) => ({ references, name, buffer })) };
+}
+
+async function ingestPreservedZipBundle({ vault, filename, collection, suggestedUniverse, sourcePath, dependencyRoot, captureMethod, snapshot, onProgress = null }) {
+  const plans = await readMarkdownZip(snapshot.file, dependencyRoot);
   const items = [];
   for (const [index, { markdownEntry, content, extracted, assets }] of plans.entries()) {
     reportProgress(onProgress, {
@@ -230,6 +245,8 @@ async function ingestPreservedZipBundle({ vault, filename, collection, suggested
       extractedUnitLabel: "documents",
       originalFilename: `${filename}#${markdownEntry.name}`,
       sourcePath: markdownEntry.name,
+      zipEntry: markdownEntry.name,
+      localNotePath: isLocalNotePath(sourcePath) ? sourcePath : "",
       initialStatus: extracted.status === "complete" ? "inbox" : "needs-followup",
       embeddedAssets: assets.map(({ references, name, buffer }) => ({ references, name, buffer })),
       requireLocalAttachments: true,
@@ -240,7 +257,7 @@ async function ingestPreservedZipBundle({ vault, filename, collection, suggested
     items.push({ ...result, extractionMessage: extracted.message || "" });
   }
   reportProgress(onProgress, { phase: "complete", current: plans.length, total: plans.length, percent: 100, message: "ZIP extraction complete." });
-  return { kind: "zip", count: items.length, items, total: markdownEntries.length, failures: [] };
+  return { kind: "zip", count: items.length, items, total: plans.length, failures: [] };
 }
 
 async function resolvePreservedSnapshot({ vault, snapshotReference }) {
@@ -260,17 +277,7 @@ async function resolvePreservedSnapshot({ vault, snapshotReference }) {
 async function preserveUploadedSnapshot({ vault, file, filename }) {
   const snapshotsDir = path.join(vault, "references", "originals");
   await fs.mkdir(snapshotsDir, { recursive: true });
-  const originalName = path.basename(filename || file || "uploaded-source.bin");
-  const originalExtension = path.extname(originalName);
-  const extension = /^\.[a-z0-9]{1,12}$/i.test(originalExtension) ? originalExtension.toLowerCase() : ".bin";
-  const base = `${new Date().toISOString().slice(0, 10)}--${slugify(path.basename(originalName, originalExtension) || "uploaded-source")}`;
-  let target = path.join(snapshotsDir, `${base}${extension}`);
-  let counter = 2;
-  while (await exists(target)) {
-    target = path.join(snapshotsDir, `${base}-${counter}${extension}`);
-    counter += 1;
-  }
-  await fs.copyFile(path.resolve(file), target);
+  const target = await preserveNamedOriginal(snapshotsDir, filename || path.basename(file) || "uploaded-source.bin", { file: path.resolve(file) });
   return {
     file: target,
     relative: path.relative(vault, target).replace(/\\/g, "/")

@@ -27,8 +27,27 @@ test("web capture infers a real title from Open Graph metadata", async (context)
   const frontmatter = parseFrontmatter(content);
   assert.equal(result.title, "为什么超级个体不需要超级团队？");
   assert.equal(frontmatter.title, "为什么超级个体不需要超级团队？");
-  assert.match(path.basename(result.path), /为什么超级个体不需要超级团队/);
+  assert.equal(path.basename(result.path), "为什么超级个体不需要超级团队？.md");
+  assert.equal(result.snapshot, "references/originals/为什么超级个体不需要超级团队？.html");
   assert.equal(frontmatter.workflow_status, "inbox");
+});
+
+test("article filenames preserve full titles and never overwrite same-name originals", async (context) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "my-wiki-article-name-"));
+  const vault = path.join(root, "vault");
+  const snapshot = path.join(root, "temporary.html");
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const title = "The 5 levels of AI agents. From a single prompt to a production agent (Complete course)";
+  await writeFile(snapshot, "<p>First article evidence.</p>");
+  const first = await captureSource({ vault, title, sourceType: "webpage", snapshotFile: snapshot, shouldMirrorImages: false });
+  await writeFile(snapshot, "<p>Second article evidence.</p>");
+  const second = await captureSource({ vault, title, sourceType: "webpage", snapshotFile: snapshot, shouldMirrorImages: false });
+  assert.equal(path.basename(first.path), `${title}.md`);
+  assert.equal(path.basename(second.path), `${title} (2).md`);
+  assert.equal(first.snapshot, `references/originals/${title}.html`);
+  assert.equal(second.snapshot, `references/originals/${title} (2).html`);
+  assert.equal(await readFile(path.join(vault, first.snapshot), "utf8"), "<p>First article evidence.</p>");
+  assert.equal(await readFile(path.join(vault, second.snapshot), "utf8"), "<p>Second article evidence.</p>");
 });
 
 test("explicit titles are not overwritten and unresolved generated titles require repair", async (context) => {

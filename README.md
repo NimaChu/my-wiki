@@ -109,7 +109,7 @@ Agent 会启动本地网页应用。你可以：
 - 查看大文件与知识包进度：分片上传、逐页 OCR 和分批 MinerU 显示实际字节或页数，单进程提取、导入预览与最终写入显示当前处理阶段；
 - 使用 Viki 基于 Concept、Reference 和相关图片进行问答；可限定一个或多个知识星系，按需开启联网补充，并查看引用证据；
 - 在 Viki 中管理多个本地会话、暂停当前请求、进入全屏、复制回答，并把整个会话导出为 Markdown/ZIP 图文包或快速笔记；执行方式/模型切换从下一轮生效，不会中断当前回答；
-- Viki 可选 OpenCode Server 或 DeepSeek API 内置只读 Agent，两者共用真实流式通道；其他 CLI 保持完整回答模式。API Key 只保存在服务端，修复/蒸馏仍使用独立的 CLI 设置。配置、安全边界与对照测试见 [Viki 执行方式](docs/viki-transports.md)；
+- Viki 可选 OpenCode Server、DeepSeek API 或腾讯云 Token Plan 内置只读 Agent，共用真实流式通道；其他 CLI 保持完整回答模式。各 API Key 独立保存在服务端，修复/蒸馏仍使用独立的 CLI 设置。配置、安全边界与对照测试见 [Viki 执行方式](docs/viki-transports.md)；
 - 使用快速笔记创建、导入、编辑和删除本地 Markdown/ZIP 图文笔记，保存后可选择进入正常入库与维护流程；
 - 新增、重命名、隐藏/显示或删除知识星系，并可导出单个星系、预览及导入别人分享的 `.mywiki` 知识包；删除前会把完整星系移入 `.my-wiki/trash/galaxies/`，可从网页回收站恢复或永久删除。共享 Concept 与证据不会被误删，也不会生成 `Uncategorized` 星系。
 
