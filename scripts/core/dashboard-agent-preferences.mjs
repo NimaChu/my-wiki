@@ -9,6 +9,7 @@ const pendingWrites = new Map();
 export function emptyDashboardAgentPreferences() {
   return {
     version: 1,
+    automation: { enabled: true, retries: 1 },
     viki: { provider: "", models: {} },
     queue: {
       distill: { provider: "", model: "" },
@@ -44,7 +45,8 @@ async function writeDashboardAgentPreferences(vault, patch) {
     ...current,
     ...(patch?.viki ? { viki: { ...current.viki, ...patch.viki,
       models: { ...current.viki.models, ...patch.viki.models } } } : {}),
-    ...(patch?.queue ? { queue: { ...current.queue, ...patch.queue } } : {})
+    ...(patch?.queue ? { queue: { ...current.queue, ...patch.queue } } : {}),
+    ...(patch?.automation ? { automation: { ...current.automation, ...patch.automation } } : {})
   });
   const file = preferencesFile(vault);
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -60,6 +62,10 @@ export function normalizeDashboardAgentPreferences(value) {
   const models = viki.models && typeof viki.models === "object" && !Array.isArray(viki.models) ? viki.models : {};
   return {
     version: 1,
+    automation: {
+      enabled: source.automation?.enabled !== false,
+      retries: Number.isInteger(source.automation?.retries) ? Math.max(0, Math.min(5, source.automation.retries)) : 1
+    },
     viki: {
       provider: normalizeProvider(viki.provider, ANSWER_PROVIDERS),
       models: Object.fromEntries(Object.entries(models).flatMap(([provider, model]) => {

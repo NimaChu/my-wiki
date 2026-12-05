@@ -8,7 +8,7 @@ function category(relative) {
 
 // Retain saved evidence URLs after an explicit vault filename migration.
 // Existing files always win, and aliases never cross evidence directories.
-export async function resolveReferencePathAlias(vault, relative) {
+export async function resolveReferencePathAlias(vault, relative, { allowMissing = false } = {}) {
   const kind = category(relative);
   if (!kind || await fs.lstat(path.join(vault, relative)).catch(() => null)) return relative;
   let state;
@@ -26,7 +26,8 @@ export async function resolveReferencePathAlias(vault, relative) {
       const prefix = Object.keys(state.paths).filter((key) => current.startsWith(`${key}/`) && category(key) === kind).sort((a, b) => b.length - a.length)[0];
       if (prefix && typeof state.paths[prefix] === "string") next = state.paths[prefix] + current.slice(prefix.length);
     }
-    if (!next || category(next) !== kind || seen.has(next)) return relative;
+    if (!next) return allowMissing ? current : relative;
+    if (category(next) !== kind || seen.has(next)) return relative;
     seen.add(next);
     if (await fs.lstat(path.join(vault, next)).catch(() => null)) {
       const root = await fs.realpath(vault);

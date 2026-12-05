@@ -10,6 +10,7 @@ import { extractPdfWithMineru } from "./mineru-extractor.mjs";
 import { extractPdfMarkdown } from "./pdf-text.mjs";
 import { assessPdfPage, qualityWarnings, summarizePdfQuality } from "./pdf-quality.mjs";
 import { capturedHtmlToMarkdown } from "./capture-service.mjs";
+import { splitMarkdownCode } from "./markdown-code.mjs";
 import { inspectHtmlCapture, inlineHtmlImageAssets } from "./html-original.mjs";
 
 const TEXT_EXTENSIONS = new Set([".md", ".markdown", ".txt", ".csv", ".json", ".xml", ".html", ".htm", ".yaml", ".yml"]);
@@ -66,12 +67,14 @@ export async function extractLocalDocument({
       const assets = inlineHtmlImageAssets(html);
       let markdown = capturedHtmlToMarkdown(html);
       // Keep embedded bytes out of text metrics and extraction reports.
+      const parts = splitMarkdownCode(markdown);
       for (const asset of assets) {
         const reference = `my-wiki-inline/${asset.name}`;
-        markdown = markdown.replaceAll(asset.reference, reference);
+        for (const part of parts) if (!part.code) part.text = part.text.replaceAll(asset.reference, reference);
         asset.reference = reference;
       }
-      extracted = { ...extractPlainText(markdown, "html-markdown"), assets };
+      markdown = parts.map((part) => part.text).join("");
+      extracted = { ...extractPlainText(markdown, "html-markdown", { preserveFormatting: true }), assets };
     }
     else if (TEXT_EXTENSIONS.has(extension)) extracted = extractPlainText(await fs.readFile(file, "utf8"));
     else if (extension === ".pdf") extracted = await extractPdfWithOcrFallback({
@@ -409,8 +412,8 @@ async function extractXlsx({ file, dependencyRoot }) {
   return success({ content, method: "xlsx-markdown", characters: meaningfulCharacterCount(content), units: workbook.length, unitLabel: "worksheets" });
 }
 
-function extractPlainText(value, method = "plain-text") {
-  const content = normalizeText(value);
+function extractPlainText(value, method = "plain-text", { preserveFormatting = false } = {}) {
+  const content = preserveFormatting ? value.trim() : normalizeText(value);
   if (!isMeaningful(content)) return failure("unavailable", method, "The uploaded text file is empty or contains no substantive text.");
   return success({ content, method, characters: meaningfulCharacterCount(content), units: 1, unitLabel: "documents" });
 }

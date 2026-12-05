@@ -15,6 +15,8 @@
 .api-settings-provider { display: flex; justify-content: space-between; gap: 12px; }
 .api-settings-provider span { color: var(--text-muted); font-size: 12px; }
 .api-settings-form label { display: grid; gap: 7px; font-size: 13px; }
+.api-settings-form .automation-toggle { display: flex; align-items: center; gap: 10px; }
+.api-settings-form .automation-toggle input { width: 16px; height: 16px; margin: 0; }
 .api-settings-form input, .api-settings-form select { box-sizing: border-box; width: 100%; min-width: 0; height: 38px; border: 1px solid var(--line); border-radius: 5px; padding: 8px; font: inherit; background: var(--surface-soft); color: var(--text); }
 .api-settings-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .api-settings-actions button { display: inline-flex; align-items: center; gap: 6px; }

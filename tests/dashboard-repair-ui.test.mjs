@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("needs-followup queue items expose the repair Agent action", async () => {
-  const [main, api, styles, service, graph] = await Promise.all([
-    readFile(new URL("../assets/dashboard/src/main.tsx", import.meta.url), "utf8"),
+  const [main, api, styles, service, graph, i18n] = await Promise.all([
+    readFile(new URL("../assets/dashboard/src/QueueSummary.tsx", import.meta.url), "utf8"),
     readFile(new URL("../assets/dashboard/src/api.ts", import.meta.url), "utf8"),
     readFile(new URL("../assets/dashboard/src/styles.css", import.meta.url), "utf8"),
     readFile(new URL("../scripts/core/dashboard-api.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../assets/dashboard/scripts/generate-graph.mjs", import.meta.url), "utf8")
+    readFile(new URL("../assets/dashboard/scripts/generate-graph.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../assets/dashboard/src/dashboard-i18n.ts", import.meta.url), "utf8")
   ]);
 
   assert.match(main, /node\.status === "needs-followup"/);
@@ -20,7 +21,7 @@ test("needs-followup queue items expose the repair Agent action", async () => {
   assert.match(api, /\/api\/v1\/maintenance-queue/);
   assert.doesNotMatch(main, /item\.jobId && item\.snapshotPath/);
   assert.match(main, /item\.stage === "extract" && item\.jobStatus !== "failed"/);
-  assert.match(main, /missing-visual-evidence:/);
+  assert.match(i18n, /missing-visual-evidence:/);
   assert.match(main, /localizedVisualGap\(node\.visualGapPages, language\)/);
   assert.match(graph, /visualGapPages: visualGapPages\(frontmatter, content\)/);
   assert.doesNotMatch(main, /queue-settings-button|queue-agent-settings/);

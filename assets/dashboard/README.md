@@ -20,17 +20,17 @@ Navigation, maintenance, template, README, and archive files are intentionally e
 
 The frontend reads that JSON and displays an Obsidian-like graph surface:
 
-- knowledge-universe, knowledge-galaxy, and local graph browsing
+- knowledge graph, galaxy, and local graph browsing
 - wiki-only Knowledge view by default
 - Evidence drill-down for one wiki page and its directly linked raw sources
 - built-in GFM reader/editor for Wiki and raw nodes, opened by double-clicking them in the Evidence layer
 - authenticated local image rendering, protected frontmatter, and version-checked atomic Markdown saves
 - mouse-wheel zoom on the graph surface
-- search scoped to the current graph layer or universe
+- search scoped to the current graph layer or galaxy
 - grouped corpus labels for large documentation imports
 - selected-node links, backlinks, tags, and status
 - raw/concepts/link counts
-- inbox, processed, broken-link, and universe-level counts
+- inbox, processed, broken-link, and graph overview counts
 - webpage and local-file capture directly into Inbox
 - Inbox and needs-followup inspection without starting maintenance
 - local PDF/image OCR, DOCX/PPTX/XLSX conversion, folder batches, and Markdown-plus-images ZIP bundles

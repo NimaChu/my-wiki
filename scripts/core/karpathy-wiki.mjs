@@ -35,6 +35,7 @@ const commands = {
   lint: ["wiki-lint.mjs"],
   capture: ["quick-capture.mjs", ...rest],
   reextract: ["reextract-source.mjs", ...rest],
+  retitle: ["retitle-reference.mjs", ...rest],
   "organize-raw": ["raw-layout.mjs", ...rest],
   images: ["image-assets.mjs", ...rest],
   refresh: ["refresh-dashboard.mjs", ...rest],
@@ -77,6 +78,7 @@ Usage:
   my-wiki capture --directory /path/to/documents [--collection "Research"]
   my-wiki reextract --source references/sources/source-note.md
   my-wiki reextract --all-followup
+  my-wiki retitle --source references/sources/source.md --title "Title" [--apply]
   my-wiki organize-raw [--apply]
   my-wiki images --source references/sources/source-note.md
   my-wiki capture --title "Title" --url "https://..." --refresh-dashboard

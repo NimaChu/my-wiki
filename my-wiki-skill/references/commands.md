@@ -9,6 +9,8 @@ node <skill-directory>/scripts/my-wiki.mjs --vault personal capture --file /path
 node <skill-directory>/scripts/my-wiki.mjs --vault personal capture --directory /path/to/documents
 node <skill-directory>/scripts/my-wiki.mjs --vault personal reextract --source references/sources/source-note.md
 node <skill-directory>/scripts/my-wiki.mjs --vault personal reextract --all-followup
+node <skill-directory>/scripts/my-wiki.mjs --vault personal retitle --source references/sources/video.md --title "Title"
+node <skill-directory>/scripts/my-wiki.mjs --vault personal retitle --source references/sources/video.md --title "Title" --apply
 node <skill-directory>/scripts/my-wiki.mjs --vault personal images --source references/sources/source.md
 node <skill-directory>/scripts/my-wiki.mjs --vault personal organize-raw
 node <skill-directory>/scripts/my-wiki.mjs --vault personal lint

@@ -8,6 +8,7 @@ import {
   normalizeEscapedFrontmatterQuotes,
   normalizeUniverseName,
   processedRawIssues,
+  rawHasReadableContent,
   rawLayoutIssues,
   scanVault
 } from "../scripts/core/wiki-lib.mjs";
@@ -71,6 +72,18 @@ related:
     { source: "references/sources/damaged-scan", reason: "missing-related" },
     { source: "references/sources/damaged-scan", reason: "unicode-replacement-character", count: 1, pages: [7] }
   ]);
+});
+
+test("web capture without an extractor character count is checked against its own evidence body", () => {
+  const frontmatter = { source_type: "webpage", extraction_status: "complete" };
+  const subject = "---\ntitle: Article\n---\n\n# Article\n\n## Capture\n\n## Article subsection\n\n";
+  const prose = "A readable article paragraph with enough characters to pass evidence review.";
+  const end = `\n\n## Images\n\n## Extracted Claims\n\n${prose}\n\n## Processing Notes\n\n${prose}`;
+  assert.equal(rawHasReadableContent({ frontmatter, content: subject + prose + end }), true);
+  assert.equal(rawHasReadableContent({ frontmatter, content: subject + "![](../assets/figure.png)" + end }), false);
+  assert.equal(rawHasReadableContent({ frontmatter, content: subject + "The original source file is preserved at `references/originals/article.html`." + end }), false);
+  assert.equal(rawHasReadableContent({ frontmatter: { ...frontmatter, extraction_status: "failed" }, content: subject + prose + end }), false);
+  assert.equal(rawHasReadableContent({ frontmatter: { ...frontmatter, source_type: "pdf" }, content: subject + prose + end }), false);
 });
 
 test("frontmatter metadata normalization repairs escaped wrappers and the gate rejects residual boundary slashes", () => {

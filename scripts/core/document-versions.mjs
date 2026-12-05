@@ -4,10 +4,17 @@ import { referenceAssetBase } from "./vault-layout.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { parseFrontmatter, scanVault, stringifyFrontmatter, upsertFrontmatterValues } from "./wiki-lib.mjs";
 import { normalizeReferenceNode } from "./okf-lib.mjs";
-import { resolveDriveOriginal } from "./originals-drive.mjs";
+import { removeOriginalPlacements, resolveDriveOriginal } from "./originals-drive.mjs";
 import { hashFile } from "./universe-package-lib.mjs";
+import { resolveReferencePathAlias } from "./reference-path-aliases.mjs";
 
 const locks = new Set();
+export function claimDocumentOperation(vault, original) {
+  const key = `${path.resolve(vault)}:${original}`;
+  if (locks.has(key)) throw fail(409, "This document already has a version or archive operation");
+  locks.add(key);
+  return () => locks.delete(key);
+}
 const fail = (status, message) => Object.assign(new Error(message), { status, statusCode: status });
 const documentId = (original) => createHash("sha256").update(original).digest("hex").slice(0, 32);
 const validId = (id) => /^[a-f0-9-]{36}$/.test(String(id || ""));
@@ -44,6 +51,7 @@ const json = (file) => fs.readFile(file, "utf8").then(JSON.parse);
 const writeJson = (file, value) => atomicWrite(file, JSON.stringify(value, null, 2) + "\n");
 
 export async function documentVersionContext(vault, original, filename = "") {
+  original = await resolveReferencePathAlias(vault, original, { allowMissing: true });
   await resolveDriveOriginal(vault, original);
   if (filename && path.extname(filename).toLowerCase() !== path.extname(original).toLowerCase()) throw fail(400, "Updated file must have the same extension as the original");
   const scan = await scanVault(vault);
@@ -83,15 +91,20 @@ async function archiveFiles(vault, context) {
 }
 
 async function readManifest(vault, original, id) {
+  original = await resolveReferencePathAlias(vault, original, { allowMissing: true });
   if (!validId(id)) throw fail(400, "Invalid version id");
   const directory = await safePath(vault, `${historyRoot}/${documentId(original)}/${id}`);
   const manifest = await json(path.join(directory, "manifest.json")).catch((error) => { if (error.code === "ENOENT") throw fail(404, "Historical version not found"); throw error; });
   if (manifest.original !== original || manifest.id !== id || !Array.isArray(manifest.files) || !Array.isArray(manifest.references)) throw fail(409, "Invalid historical document manifest");
-  for (const item of manifest.files) await safePath(vault, item.path, true);
+  for (const item of manifest.files) {
+    if (manifest.kind === "document-archive" && /^(?:concepts\/.+|index|log)\.md$/.test(item.path)) await safePath(vault, item.path);
+    else await safePath(vault, item.path, true);
+  }
   return { directory, manifest };
 }
 async function verifyArchive(vault, original, id) {
   const archived = await readManifest(vault, original, id);
+  original = archived.manifest.original;
   for (const item of archived.manifest.files) {
     const file = await safePath(vault, `${historyRoot}/${documentId(original)}/${id}/files/${item.path}`);
     const hash = await hashFile(file);
@@ -101,6 +114,7 @@ async function verifyArchive(vault, original, id) {
 }
 
 export async function listDocumentVersions(vault, original = "") {
+  if (original) original = await resolveReferencePathAlias(vault, original, { allowMissing: true });
   const root = await safePath(vault, historyRoot);
   const directories = original ? [documentId(original)] : (await fs.readdir(root).catch((error) => { if (error.code === "ENOENT") return []; throw error; })).filter((id) => /^[a-f0-9]{32}$/.test(id));
   const versions = [];
@@ -112,21 +126,51 @@ export async function listDocumentVersions(vault, original = "") {
     for (const entry of await fs.readdir(directory).catch(() => [])) {
       if (!validId(entry)) continue;
       const manifest = await json(await safePath(vault, `${historyRoot}/${id}/${entry}/manifest.json`));
-      if (manifest.id === head?.id || (original && manifest.original !== original)) continue;
-      versions.push({ id: manifest.id, original: manifest.original, filename: manifest.filename, number: manifest.number, createdAt: manifest.createdAt, archivedAt: manifest.archivedAt, restoredFrom: manifest.restoredFrom || "", reusable: manifest.reusable, bytes: manifest.files.reduce((sum, item) => sum + item.bytes, 0), referenceCount: manifest.references.length });
+      if ((manifest.id === head?.id && head?.lifecycle !== "archived") || (original && manifest.original !== original)) continue;
+      if (manifest.kind === "document-archive" && (head?.lifecycle !== "archived" || head.id !== manifest.id)) continue;
+      versions.push({ id: manifest.id, original: manifest.original, filename: manifest.filename, number: manifest.number, createdAt: manifest.createdAt, archivedAt: manifest.archivedAt, restoredFrom: manifest.restoredFrom || "", reusable: manifest.reusable, kind: manifest.kind || "version", documentArchived: head?.lifecycle === "archived", archivedConcepts: manifest.archivedConcepts || [], bytes: manifest.files.reduce((sum, item) => sum + item.bytes, 0), referenceCount: manifest.references.length });
     }
   }
   return { current, versions: versions.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt)) };
 }
 
+export async function purgeArchivedDocument(vault, original, id, assertIdle = () => {}) {
+  original = await resolveReferencePathAlias(vault, original, { allowMissing: true });
+  if (!original.startsWith("references/originals/")) throw fail(400, "Invalid original path");
+  const originalFile = await safePath(vault, original, true);
+  const release = claimDocumentOperation(vault, original);
+  try {
+    const { directory, manifest } = await readManifest(vault, original, id);
+    const history = path.dirname(directory);
+    const head = await json(await safePath(vault, `${historyRoot}/${documentId(original)}/current.json`));
+    if (manifest.kind !== "document-archive" || head.original !== original || head.lifecycle !== "archived" || head.id !== id) {
+      throw fail(409, "Only a currently archived document can be permanently deleted");
+    }
+    const scan = await scanVault(vault);
+    if (scan.nodes.some((node) => node.path.startsWith("references/sources/") && snapshotFields.some((field) => normalizePath(node.frontmatter[field]) === original))) {
+      throw fail(409, "An active Reference still uses this document");
+    }
+    assertIdle(original, manifest.references);
+    if (await fs.lstat(originalFile).catch((error) => { if (error.code === "ENOENT") return null; throw error; })) {
+      throw fail(409, "This document is already active");
+    }
+    // Only the document's private history is removed, never the live paths in its manifests.
+    await removeOriginalPlacements(vault, original);
+    await fs.rm(history, { recursive: true, force: true, maxRetries: 3 });
+    return { deleted: true, original };
+  } finally { release(); }
+}
+
 export async function historicalOriginal(vault, original, id) {
   const { manifest } = await readManifest(vault, original, id);
+  original = manifest.original;
   const file = await safePath(vault, `${historyRoot}/${documentId(original)}/${id}/files/${original}`);
   return { file, filename: manifest.filename, stat: await fs.stat(file) };
 }
 
 export async function historicalEvidence(vault, original, id) {
   const { manifest } = await readManifest(vault, original, id);
+  original = manifest.original;
   const files = [];
   for (const item of manifest.files) files.push({ path: item.path, file: await safePath(vault, `${historyRoot}/${documentId(original)}/${id}/files/${item.path}`) });
   return { manifest, files };
@@ -160,6 +204,7 @@ async function rollback(vault, original, journal, directory) {
 }
 
 export async function recoverDocumentTransactions(vault) {
+  await (await import("./reference-titles.mjs")).recoverTitleTransactions(vault);
   const root = await safePath(vault, historyRoot);
   for (const id of (await fs.readdir(root).catch(() => [])).filter((id) => /^[a-f0-9]{32}$/.test(id))) {
     const directory = await safePath(vault, `${historyRoot}/${id}`);
@@ -174,13 +219,13 @@ export async function recoverDocumentTransactions(vault) {
       if (head?.id !== journal.nextId) await fs.rm(path.join(directory, journal.archiveId), { recursive: true, force: true });
     }
   }
+  await (await import("./document-archive.mjs")).recoverArchiveTransactions(vault);
 }
 
 // Archives are complete and checksummed before current evidence is touched.
 export async function updateDocumentVersion({ vault, original, filename = "", temporary = "", sourceUrl = "", restoreId = "", operationId = "", assertIdle = () => {}, beforeCommit = () => {} }) {
-  const lock = `${path.resolve(vault)}:${original}`;
-  if (locks.has(lock)) throw fail(409, "This document already has a version operation");
-  locks.add(lock);
+  original = await resolveReferencePathAlias(vault, original, { allowMissing: true });
+  const release = claimDocumentOperation(vault, original);
   let journal;
   let context;
   try {
@@ -188,6 +233,7 @@ export async function updateDocumentVersion({ vault, original, filename = "", te
     if (operationId && context.head?.operationId === operationId) return context.head;
     await assertIdle(context.references.map((node) => node.path));
     const restored = restoreId ? await verifyArchive(vault, original, restoreId) : null;
+    if (restored?.manifest.kind === "document-archive") throw fail(409, "Restore this document using the archive restore action");
     if (!restored && !temporary) throw fail(400, "An updated file is required");
     const input = restored ? path.join(restored.directory, "files", original) : temporary;
     const inputStat = await fs.stat(input);
@@ -293,8 +339,10 @@ export async function updateDocumentVersion({ vault, original, filename = "", te
       await fs.rm(path.join(context.directory, journal.archiveId), { recursive: true, force: true });
     }
     throw error;
-  } finally { locks.delete(lock); }
+  } finally { release(); }
 }
+
+export { archiveFiles, safePath as safeDocumentPath, atomicWrite as atomicDocumentWrite, atomicCopy as atomicDocumentCopy, verifyArchive as verifyDocumentArchive };
 
 export async function writeVersionReceipt(vault, receipt) {
   if (!validId(receipt.id)) throw fail(400, "Invalid version job id");

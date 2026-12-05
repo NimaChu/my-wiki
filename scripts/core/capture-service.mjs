@@ -17,6 +17,8 @@ import { finalizeExtractionReport, persistExtractionArtifacts } from "./extracti
 import { normalizeReferenceNode } from "./okf-lib.mjs";
 import { createOfflineHtml, inlineHtmlImageAssets } from "./html-original.mjs";
 import { availableReferencePath, preserveNamedOriginal, referenceFilename } from "./reference-filenames.mjs";
+import { protectWebMarkdownStructure } from "./web-markdown-structure.mjs";
+import { splitMarkdownCode, markdownOutsideCode } from "./markdown-code.mjs";
 
 const DEFAULT_FETCH_BYTES = 100 * 1024 * 1024;
 
@@ -420,7 +422,7 @@ export async function materializeEmbeddedAssets({ vault, notePath, rawBase, mark
   await fs.mkdir(assetDir, { recursive: true });
   const used = new Set();
   const images = [];
-  let rewritten = markdown;
+  const parts = splitMarkdownCode(markdown);
   let copied = 0;
   const written = [];
   for (const [index, asset] of assets.entries()) {
@@ -430,8 +432,13 @@ export async function materializeEmbeddedAssets({ vault, notePath, rawBase, mark
     await fs.writeFile(target, asset.buffer);
     const relative = portableAssetReference(path.relative(path.dirname(notePath), target));
     const references = [...new Set([asset.reference, ...(Array.isArray(asset.references) ? asset.references : [])].filter(Boolean).map(String))];
-    const referencedInCapture = references.some((reference) => rewritten.includes(reference));
-    for (const reference of references) rewritten = rewritten.split(reference).join(relative);
+    let referencedInCapture = false;
+    for (const part of parts) if (!part.code) {
+      for (const reference of references) if (part.text.includes(reference)) {
+        referencedInCapture = true;
+        part.text = part.text.split(reference).join(relative);
+      }
+    }
     if (!referencedInCapture) images.push(isImageFilename(basename) ? `![${basename}](${relative})` : `- [${basename}](${relative})`);
     written.push({
       name: basename,
@@ -446,7 +453,7 @@ export async function materializeEmbeddedAssets({ vault, notePath, rawBase, mark
     copied += 1;
   }
   await updateEmbeddedImageIndex({ vault, notePath, rawBase, written });
-  return { markdown: rewritten, copied, images, written };
+  return { markdown: parts.map((part) => part.text).join(""), copied, images, written };
 }
 
 async function updateEmbeddedImageIndex({ vault, notePath, rawBase, written }) {
@@ -483,10 +490,11 @@ async function updateEmbeddedImageIndex({ vault, notePath, rawBase, written }) {
 
 async function localImageAttachmentFailures(notePath, markdown) {
   const references = [];
-  for (const match of String(markdown).matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g)) {
+  const content = markdownOutsideCode(String(markdown));
+  for (const match of content.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g)) {
     references.push(match[1] || match[2] || "");
   }
-  for (const match of String(markdown).matchAll(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
+  for (const match of content.matchAll(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
     references.push(match[1] || match[2] || match[3] || "");
   }
   const failures = [];
@@ -525,7 +533,9 @@ async function mirrorMarkdownImages({ vault, notePath, noteSlug, markdown, fetch
   const failures = [];
   const replaced = [];
   let index = 0;
-  const rewritten = await replaceAsync(markdown, /!\[([^\]]*)\]\((https?:\/\/[^)\s]+)(?:\s+"[^"]*")?\)/gi, async (full, alt, url) => {
+  if (!/!\[[^\]]*\]\(https?:\/\//i.test(markdown)) return { markdown, copied, failures, replaced };
+  const parts = splitMarkdownCode(markdown);
+  const rewritten = await Promise.all(parts.map((part) => part.code ? part.text : replaceAsync(part.text, /!\[([^\]]*)\]\((https?:\/\/[^)\s]+)(?:\s+"[^"]*")?\)/gi, async (full, alt, url) => {
     index += 1;
     try {
       const { buffer, contentType } = await fetchBuffer(url, fetchMaxBytes, validateUrl);
@@ -540,8 +550,8 @@ async function mirrorMarkdownImages({ vault, notePath, noteSlug, markdown, fetch
       failures.push({ url, error: error.message });
       return full;
     }
-  });
-  return { markdown: rewritten, copied, failures, replaced };
+  })));
+  return { markdown: rewritten.join(""), copied, failures, replaced };
 }
 
 async function fetchBuffer(url, maxBytes = DEFAULT_FETCH_BYTES, validateUrl = null) {
@@ -589,7 +599,14 @@ function contentFromSnapshot(snapshot, sourceType, sourceUrl = "") {
 export function capturedHtmlToMarkdown(html, { sourceUrl = "" } = {}) {
   const isWechat = isWechatArticle(html, sourceUrl);
   const scoped = isWechat ? extractHtmlElementById(html, "js_content") || String(html) : String(html);
-  const cleaned = scoped
+  const structured = protectWebMarkdownStructure(scoped, flattenCapturedHtml);
+  const markdown = flattenCapturedHtml(structured.html);
+  return structured.restore(isWechat ? trimWechatMarkdownFooter(markdown, structured.restore) : markdown);
+}
+
+function flattenCapturedHtml(html) {
+  const labelText = (value) => value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const cleaned = html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style|svg|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
     .replace(/<img\b[^>]*>/gi, (tag) => {
@@ -597,19 +614,18 @@ export function capturedHtmlToMarkdown(html, { sourceUrl = "" } = {}) {
       const source = attributes.src || attributes["data-src"];
       return source ? `\n![](${source})\n` : "";
     })
-    .replace(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi, (_, a, b, c, label) => `[${stripTags(label)}](${a || b || c})`)
-    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, level, value) => `\n${"#".repeat(Number(level))} ${stripTags(value)}\n`)
-    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, value) => `\n- ${stripTags(value)}`)
+    .replace(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi, (_, a, b, c, label) => `[${labelText(label)}](${a || b || c})`)
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, level, value) => `\n${"#".repeat(Number(level))} ${labelText(value)}\n`)
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, value) => `\n- ${labelText(value)}`)
     .replace(/<(?:p|div|section|article|main|header|footer|tr|blockquote)\b[^>]*>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/[^>]+>/g, "\n")
     .replace(/<[^>]+>/g, " ");
-  const markdown = decodeHtmlEntities(cleaned)
+  return decodeHtmlEntities(cleaned)
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n[ \t]+/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return isWechat ? trimWechatMarkdownFooter(markdown) : markdown;
 }
 
 function isWechatArticle(html, sourceUrl) {
@@ -638,22 +654,19 @@ function extractHtmlElementById(html, id) {
   return "";
 }
 
-function trimWechatMarkdownFooter(markdown) {
+function trimWechatMarkdownFooter(markdown, restore) {
   const source = String(markdown || "").trim();
-  const threshold = Math.floor(source.length * 0.6);
   const markers = [
     /^推荐阅读\s*$/gm,
     /^👇\s*点个\s*$/gm,
     /^微信扫一扫可打开此内容[，,]?\s*$/gm
   ];
-  const cuts = markers
-    .map((pattern) => {
-      pattern.lastIndex = threshold;
-      const match = pattern.exec(source);
-      return match?.index ?? -1;
-    })
-    .filter((index) => index >= threshold);
-  return (cuts.length ? source.slice(0, Math.min(...cuts)) : source).trim();
+  const cuts = markers.flatMap((pattern) => Array.from(source.matchAll(pattern), (match) => match.index)).sort((a, b) => a - b);
+  if (!cuts.length) return source;
+  // Protected blocks count toward the threshold but their own text is not page chrome.
+  const threshold = Math.floor(restore(source).length * 0.6);
+  const cut = cuts.find((index) => restore(source.slice(0, index)).length >= threshold);
+  return source.slice(0, cut).trim();
 }
 
 function stripTags(value) {

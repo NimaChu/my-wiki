@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowUp, Check, FileArchive, FileText, GripVertical, Inbox, LoaderCircle, NotebookPen, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, FileArchive, FileText, GripVertical, Inbox, LoaderCircle, NotebookPen, PanelLeft, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import JSZip from "jszip";
 import { LocalNoteSummary, MarkdownDocument, localApi } from "./api";
 
@@ -15,7 +15,7 @@ const copy = {
     titlePlaceholder: "Note title", editorPlaceholder: "Start writing...", importMarkdown: "Import Markdown",
     importZip: "Import ZIP bundle", save: "Save locally", saving: "Saving", saved: "Saved locally",
     capture: "Add to Inbox", capturing: "Adding", captured: "Added to Inbox; extraction is queued.",
-    close: "Back to knowledge universe", empty: "No local notes yet", loadFailed: "Could not load the note",
+    close: "Close quick notes", closeList: "Close note list", empty: "No local notes yet", loadFailed: "Could not load the note",
     importFailed: "Could not import this file", imageFailed: "Could not add this image", dirty: "Unsaved changes",
     confirmClose: "This note has unsaved changes. Close it?", standardZip: "ZIP must contain one Markdown file and relative images.",
     delete: "Delete note", confirmDelete: "Delete \"{title}\" and its local note folder?", deleted: "Note deleted",
@@ -28,7 +28,7 @@ const copy = {
     titlePlaceholder: "笔记标题", editorPlaceholder: "开始记录...", importMarkdown: "导入 Markdown",
     importZip: "导入 ZIP 图文包", save: "保存到本地", saving: "正在保存", saved: "已保存到本地",
     capture: "加入 Inbox", capturing: "正在加入", captured: "已加入 Inbox，等待提取。",
-    close: "返回知识宇宙", empty: "还没有本地笔记", loadFailed: "无法读取这篇笔记",
+    close: "关闭快速笔记", closeList: "关闭笔记列表", empty: "还没有本地笔记", loadFailed: "无法读取这篇笔记",
     importFailed: "无法导入该文件", imageFailed: "无法添加图片", dirty: "有未保存修改",
     confirmClose: "当前笔记尚未保存，确定关闭吗？", standardZip: "ZIP 需包含一个 Markdown 文件及其相对路径图片。",
     delete: "删除笔记", confirmDelete: "确定删除“{title}”及其本地笔记文件夹吗？", deleted: "笔记已删除",
@@ -40,6 +40,9 @@ const copy = {
 
 export function QuickNotes({ language, initialPath = "", onClose }: { language: Language; initialPath?: string; onClose: () => void }) {
   const l = copy[language];
+  const listId = useId();
+  const listToggle = useRef<HTMLButtonElement>(null);
+  const [listOpen, setListOpen] = useState(false);
   const [notes, setNotes] = useState<LocalNoteSummary[]>([]);
   const [reordering, setReordering] = useState(false);
   const [draggingPath, setDraggingPath] = useState("");
@@ -155,6 +158,8 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
   const newNote = () => {
     if (dirty && !window.confirm(l.confirmClose)) return;
     resetEditor({ title: "", markdown: "" });
+    setListOpen(false);
+    listToggle.current?.focus();
   };
 
   const openNote = async (note: LocalNoteSummary) => {
@@ -164,6 +169,8 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
     try {
       const next = await localApi.markdown(note.path);
       resetEditor({ document: next, title: next.title, markdown: next.body });
+      setListOpen(false);
+      listToggle.current?.focus();
     } catch (reason) {
       setError(`${l.loadFailed}: ${errorText(reason)}`);
     } finally {
@@ -294,18 +301,20 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
     <section className="quick-notes" role="dialog" aria-modal="true" aria-label={l.title}>
       <header className="quick-notes-header">
         <button className="document-icon-button" type="button" onClick={close} title={l.close} aria-label={l.close}><ArrowLeft size={18} /></button>
+        <button className="quick-note-list-toggle" ref={listToggle} type="button" title={l.localNotes} aria-label={l.localNotes} aria-expanded={listOpen} aria-controls={listId} onClick={() => setListOpen((value) => !value)}><PanelLeft size={18} /></button>
         <NotebookPen size={19} aria-hidden="true" />
         <strong>{l.title}</strong>
         <input aria-label={l.titlePlaceholder} value={title} onChange={(event) => { setTitle(event.target.value); setMessage(""); }} placeholder={l.titlePlaceholder} />
         <input ref={markdownInput} type="file" accept=".md,.markdown,text/markdown,text/plain" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMarkdown(file); event.currentTarget.value = ""; }} />
         <input ref={zipInput} type="file" accept=".zip,application/zip" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importZip(file); event.currentTarget.value = ""; }} />
-        <button type="button" onClick={() => markdownInput.current?.click()}><FileText size={16} />{l.importMarkdown}</button>
-        <button type="button" onClick={() => zipInput.current?.click()}><FileArchive size={16} />{l.importZip}</button>
-        <button className="document-save-button" type="button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{busy ? l.saving : l.save}</button>
-        <button className="quick-note-capture" type="button" disabled={!document || dirty || busy || pendingCapture || (ingested && !selectedNote?.ingestion?.changed)} onClick={() => void capture()}>{pendingCapture ? <LoaderCircle className="spin" size={16} /> : ingested ? <RefreshCw size={16} /> : <Inbox size={16} />}{pendingCapture ? (updating ? l.updating : l.capturing) : ingested ? l.update : l.capture}</button>
+        <button type="button" title={l.importMarkdown} aria-label={l.importMarkdown} onClick={() => markdownInput.current?.click()}><FileText size={16} />{l.importMarkdown}</button>
+        <button type="button" title={l.importZip} aria-label={l.importZip} onClick={() => zipInput.current?.click()}><FileArchive size={16} />{l.importZip}</button>
+        <button className="document-save-button" type="button" title={l.save} aria-label={l.save} disabled={busy || !dirty} onClick={() => void save()}>{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{busy ? l.saving : l.save}</button>
+        <button className="quick-note-capture" type="button" title={ingested ? l.update : l.capture} aria-label={ingested ? l.update : l.capture} disabled={!document || dirty || busy || pendingCapture || (ingested && !selectedNote?.ingestion?.changed)} onClick={() => void capture()}>{pendingCapture ? <LoaderCircle className="spin" size={16} /> : ingested ? <RefreshCw size={16} /> : <Inbox size={16} />}{pendingCapture ? (updating ? l.updating : l.capturing) : ingested ? l.update : l.capture}</button>
       </header>
-      <main className="quick-notes-main">
-        <aside className="quick-notes-list">
+      <main className={`quick-notes-main${listOpen ? " is-list-open" : ""}`}>
+        {listOpen ? <button className="quick-note-list-backdrop" type="button" aria-label={l.closeList} onClick={() => { setListOpen(false); listToggle.current?.focus(); }} /> : null}
+        <aside className="quick-notes-list" id={listId} aria-label={l.localNotes}>
           <div className="quick-notes-list-header"><strong>{l.localNotes}</strong><button type="button" onClick={newNote} title={l.newNote} aria-label={l.newNote}><Plus size={16} /></button></div>
           {notes.length === 0 ? <p>{l.empty}</p> : notes.map((note, index) => (
             <div className={`quick-note-list-item${note.path === document?.path ? " is-active" : ""}${draggingPath === note.path ? " is-dragging" : ""}${dropTargetPath === note.path ? " is-drop-target" : ""}`} key={note.path}
@@ -326,7 +335,7 @@ export function QuickNotes({ language, initialPath = "", onClose }: { language: 
             </div>
           ))}
         </aside>
-        <section className="quick-note-editor">
+        <section className="quick-note-editor" inert={listOpen}>
           <Suspense fallback={<div className="document-state"><LoaderCircle className="spin" size={24} /></div>}>
             <MarkdownLiveEditor
               key={`${document?.path || "new"}-${revision}`}

@@ -1,9 +1,11 @@
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { parseDocument, stringify as stringifyYaml } from "yaml";
 import { TOOL_ROOT, resolveVaultPath } from "./vault-config.mjs";
 import { unicodeReplacementReport } from "./content-integrity.mjs";
+import { markdownOutsideCode } from "./markdown-code.mjs";
 import {
   ASSETS_DIR,
   CONCEPTS_DIR,
@@ -602,7 +604,11 @@ export function rawHasReadableContent(node) {
   const sourceType = String(node.frontmatter.source_type || "").toLowerCase();
   const extraction = String(node.frontmatter.extraction_status || node.frontmatter.text_extraction || "").toLowerCase();
   if (extraction && extraction !== "complete") return false;
-  if (extraction === "complete") return Number(node.frontmatter.extracted_characters || 0) > 0;
+  if (extraction === "complete") {
+    if (Number(node.frontmatter.extracted_characters || 0) > 0) return true;
+    // URL capture can have a verified snapshot and body without a binary extractor's count.
+    return sourceType === "webpage" && hasSubstantiveWebCapture(node.content);
+  }
   if (!["pdf", "image", "document", "file"].includes(sourceType)) return true;
   const capture = markdownSection(node.content, "Capture");
   const meaningful = capture
@@ -611,6 +617,26 @@ export function rawHasReadableContent(node) {
     .replace(/Keep this source in needs-followup[^.]*\./gi, "")
     .replace(/[`>*#_\-\s]/g, "");
   return meaningful.length >= (sourceType === "pdf" ? 200 : 24);
+}
+
+function hasSubstantiveWebCapture(content) {
+  const blocks = fromMarkdown(stripFrontmatter(content)).children;
+  const heading = (node) => node.type === "heading" && node.depth === 2 ? node.children.map((item) => item.value || "").join("") : "";
+  const index = blocks.findIndex((node) => heading(node) === "Capture");
+  if (index < 0) return false;
+  let characters = 0;
+  function count(node) {
+    if (node.type === "heading" || node.type === "definition") return;
+    if (node.type === "paragraph" && /^(?:The original source file is preserved\b|Add source content here\.)/i.test(node.children[0]?.value || "")) return;
+    if (["text", "inlineCode", "code"].includes(node.type)) characters += (node.value.match(/[\p{L}\p{N}]/gu) || []).length;
+    else for (const child of node.children || []) count(child);
+  }
+  for (const block of blocks.slice(index + 1)) {
+    if (["Images", "Extracted Claims", "Processing Notes"].includes(heading(block))) break;
+    count(block);
+    if (characters >= 24) return true;
+  }
+  return false;
 }
 
 function markdownSection(content, heading) {
@@ -693,10 +719,11 @@ export async function rawAttachmentIssues(scan, { allLocalImages = false } = {})
         if (value) references.push({ key, value, rootStyle: true });
       }
     }
-    for (const match of node.content.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g)) {
+    const content = /!\[|<img\b/i.test(node.content) ? markdownOutsideCode(node.content) : "";
+    for (const match of content.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g)) {
       references.push({ key: "markdown-image", value: match[1] || match[2], rootStyle: false });
     }
-    for (const match of node.content.matchAll(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
+    for (const match of content.matchAll(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
       references.push({ key: "html-image", value: match[1] || match[2] || match[3], rootStyle: false });
     }
 

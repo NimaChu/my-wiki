@@ -1,9 +1,9 @@
 import { parse } from "parse5";
 import { fetchPublicWebResource, validatePublicWebUrl } from "./public-web.mjs";
+import { footnoteRole, safeFootnoteId, htmlAttribute as attribute } from "./web-markdown-structure.mjs";
 
 const omitted = new Set(["script", "style", "noscript", "template", "nav", "footer", "form", "iframe", "object", "embed", "svg", "canvas", "video", "audio", "link", "meta", "base"]);
 const tags = new Set(["article", "section", "main", "div", "p", "span", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "strong", "b", "em", "i", "u", "s", "del", "sub", "sup", "br", "hr", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "figure", "figcaption", "details", "summary", "dl", "dt", "dd"]);
-const attribute = (node, name) => node.attrs?.find(item => item.name === name)?.value || "";
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 function find(node, predicate) {
   if (predicate(node)) return node;
@@ -99,13 +99,23 @@ export async function createOfflineHtml(html, { sourceUrl = "", title = "", load
     }
     let children = "";
     for (const child of node.childNodes || []) children += await render(child);
+    const role = footnoteRole(node);
+    const id = attribute(node, "id");
+    const noteAttributes = role ? ` role="${role}"${safeFootnoteId(id) ? ` id="${id}"` : ""}` : "";
     if (node.tagName === "a") {
+      const fragment = attribute(node, "href");
+      if ((role === "doc-noteref" || role === "doc-backlink") && fragment.startsWith("#") && safeFootnoteId(fragment.slice(1))) return `<a href="${fragment}"${noteAttributes}>${children}</a>`;
       let href = "";
       try { const url = new URL(attribute(node, "href"), sourceUrl); if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) href = url.href; } catch {}
       return href ? `<a href="${escape(href)}" target="_blank" rel="noreferrer">${children}</a>` : children;
     }
+    if (node.tagName === "aside" && role === "doc-footnote") return `<aside${noteAttributes}>${children}</aside>`;
     if (!tags.has(node.tagName)) return children;
-    let attrs = node === parsed.scope && attribute(node, "id") === "js_content" ? ' id="js_content" class="rich_media_content"' : "";
+    let attrs = node === parsed.scope && attribute(node, "id") === "js_content" ? ' id="js_content" class="rich_media_content"' : noteAttributes;
+    if (node.tagName === "code") {
+      const language = attribute(node, "class").match(/(?:^|\s)(language-[A-Za-z0-9_+.-]+)(?=\s|$)/)?.[1];
+      if (language) attrs += ` class="${language}"`;
+    }
     if (["td", "th"].includes(node.tagName)) for (const key of ["colspan", "rowspan"]) { const value = attribute(node, key); if (/^[1-9]\d?$/.test(value)) attrs += ` ${key}="${value}"`; }
     return ["br", "hr"].includes(node.tagName) ? `<${node.tagName}>` : `<${node.tagName}${attrs}>${children}</${node.tagName}>`;
   };

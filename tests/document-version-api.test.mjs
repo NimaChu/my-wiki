@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
 import { createDashboardApi } from "../scripts/core/dashboard-api.mjs";
 import { updateDocumentVersion, writeVersionReceipt } from "../scripts/core/document-versions.mjs";
@@ -64,6 +65,176 @@ async function extracted(f) {
   const file = path.join(f.vault, f.source);
   await fs.writeFile(file, upsertFrontmatterValues((await fs.readFile(file, "utf8")).replace("Extraction pending for the updated original.", "New extracted evidence."), { workflow_status: "inbox", extraction_status: "complete", needs_followup: false, followup_reasons: [] }));
 }
+
+test("video title repair infers the title then synchronizes both filenames and evidence links", async t => {
+  const f = await fixture(t);
+  const original = "references/originals/小红书视频.mp4";
+  const source = "references/sources/小红书视频.md";
+  const title = "企业 AI 助手的八层工程";
+  await fs.rename(path.join(f.vault, f.original), path.join(f.vault, original));
+  await fs.rename(path.join(f.vault, f.source), path.join(f.vault, source));
+  const content = upsertFrontmatterValues((await fs.readFile(path.join(f.vault, source), "utf8")).replaceAll("# Book", "# 小红书视频").replace("First evidence.", "This is a complete transcript about enterprise AI assistants, their evidence preparation, tool permissions, change evaluation and engineering layers."), { title: "小红书视频", source_type: "video", snapshot_path: original, workflow_status: "needs-followup", needs_followup: true, title_origin: "pending", followup_reasons: ["metadata:title-unresolved"], document_asset_base: "book", extracted_characters: 160 });
+  await fs.writeFile(path.join(f.vault, source), content);
+  await fs.writeFile(path.join(f.vault, "concepts/topic.md"), `---\ntype: Concept\ntitle: Topic\n---\n\n[Source](/${encodeURI(source)})\n`);
+  const api = await serverFor(f, undefined, { formulaDependencyRoot: fileURLToPath(new URL("../assets/dashboard", import.meta.url)), agentRunner: {
+    info: async () => ({ available: true, provider: "qoder", providers: [{ provider: "qoder", label: "Qoder", models: [{ id: "powerful", label: "Powerful" }] }] }),
+    run: async options => {
+      assert.match(options.prompt, /metadata:title-unresolved/);
+      await fs.writeFile(path.join(f.vault, source), upsertFrontmatterValues(content.replaceAll("# 小红书视频", `# ${title}`), { title }));
+      return { summary: "Inferred title from transcript", repairedIssues: ["Title"], remainingIssues: [] };
+    }
+  } });
+  t.after(api.close);
+  const queued = await api.request("/api/v1/agent/repair", { path: source, provider: "qoder", model: "powerful" });
+  assert.equal(queued.status, 202, JSON.stringify(queued));
+  const complete = await until(() => api.request(`/api/v1/jobs/${queued.data.id}`), result => ["complete", "failed"].includes(result.data.status));
+  assert.equal(complete.data.status, "complete", JSON.stringify(complete));
+  assert.equal(complete.data.result.unlocked, true, JSON.stringify(complete));
+  const named = `references/sources/${title}.md`;
+  const fm = parseFrontmatter(await fs.readFile(path.join(f.vault, named), "utf8"));
+  assert.equal(fm.snapshot_path, `references/originals/${title}.mp4`);
+  assert.equal(fm.workflow_status, "inbox");
+  assert.equal(fm.title_origin, "agent");
+  assert.equal((await api.request("/api/v1/maintenance-queue")).data.items[0].path, named);
+  assert.ok((await fs.readFile(path.join(f.vault, "concepts/topic.md"), "utf8")).includes(encodeURI(named)));
+});
+
+test("document archival shares version history and restores extracted evidence into the queue", async t => {
+  const f = await fixture(t);
+  const api = await serverFor(f);
+  t.after(api.close);
+  const archived = await api.request("/api/v1/inbox/archive", { path: f.source });
+  assert.equal(archived.status, 200, JSON.stringify(archived));
+  assert.equal(archived.data.archived, true);
+  const history = await api.request("/api/v1/drive/versions");
+  assert.equal(history.data.versions[0].kind, "document-archive");
+  await assert.rejects(fs.stat(path.join(f.vault, f.original)), /ENOENT/);
+  const restored = await api.request("/api/v1/drive/archive/restore", { path: f.original, id: archived.data.id });
+  assert.equal(restored.status, 200, JSON.stringify(restored));
+  assert.equal((await api.request("/api/v1/maintenance-queue")).data.items[0].stage, "distill");
+  assert.deepEqual((await api.request("/api/v1/drive/versions")).data.versions, []);
+  assert.equal((await api.request("/api/v1/drive/archive", { path: f.original, id: archived.data.id }, "DELETE")).status, 409);
+  assert.equal(await fs.readFile(path.join(f.vault, f.original), "utf8"), "# First edition\n\nOriginal evidence.");
+});
+
+test("automatic maintenance repairs a distillation failure once and stops after the next failure", async t => {
+  const f = await fixture(t), calls = [];
+  const file = path.join(f.vault, f.source);
+  const state = async (status, reasons = []) => fs.writeFile(file, upsertFrontmatterValues(await fs.readFile(file, "utf8"), { extracted_characters: 100, workflow_status: status, needs_followup: status === "needs-followup", followup_reasons: reasons }));
+  const api = await serverFor(f, undefined, {
+    localFileIngestor: async () => {
+      calls.push("extract");
+      await state("inbox");
+      return { kind: "file", count: 1, items: [{ vaultRelative: f.source }] };
+    },
+    agentRunner: {
+      info: async () => ({ available: true, provider: "codex", providers: [{ provider: "codex" }] }),
+      run: async ({ mode }) => {
+        calls.push(mode);
+        if (mode === "repair") {
+          await state("inbox");
+          return { summary: "Repaired", repairedIssues: [], remainingIssues: [] };
+        }
+        await state("needs-followup", ["transcript needs review"]);
+        return { summary: "Not ready", processed: [], remainingNotes: "Evidence needs review" };
+      }
+    }
+  });
+  t.after(api.close);
+  const defaults = await api.request("/api/v1/agent/preferences");
+  assert.deepEqual(defaults.data.automation, { enabled: true, retries: 1 });
+  const upload = async () => api.request("/api/v1/inbox/file?filename=new.md", Buffer.from("# Uploaded"));
+  const started = await upload();
+  assert.equal(started.status, 202);
+  const stopped = await until(() => api.request("/api/v1/maintenance-queue"), (result) => calls.length >= 4 && result.data.items.some((item) => item.path === f.source && item.jobStatus === "failed"));
+  assert.deepEqual(calls, ["extract", "maintenance", "repair", "maintenance"]);
+  assert.equal(stopped.data.items.find((item) => item.path === f.source).stage, "repair");
+  const saved = await api.request("/api/v1/agent/preferences", { automation: { enabled: false, retries: 0 } }, "PUT");
+  assert.deepEqual(saved.data.automation, { enabled: false, retries: 0 });
+  const manual = await upload();
+  await until(() => api.request(`/api/v1/jobs/${manual.data.id}`), (result) => result.data.status === "complete");
+  assert.equal((await api.request("/api/v1/agent")).data.activeAgentJobs.length, 0);
+  assert.deepEqual(calls, ["extract", "maintenance", "repair", "maintenance", "extract"]);
+  await api.request("/api/v1/agent/preferences", { automation: { enabled: true } }, "PUT");
+  await upload();
+  await until(() => api.request("/api/v1/maintenance-queue"), (result) => calls.length >= 7 && result.data.items.some((item) => item.path === f.source && item.jobStatus === "failed"));
+  assert.deepEqual(calls, ["extract", "maintenance", "repair", "maintenance", "extract", "extract", "maintenance"]);
+});
+
+test("permanent deletion removes a currently archived document and all of its history, not shared evidence", async t => {
+  const f = await fixture(t);
+  const temporary = path.join(f.root, "replacement.md");
+  await fs.writeFile(temporary, "Updated original");
+  await updateDocumentVersion({ vault: f.vault, original: f.original, temporary });
+  const shared = "references/assets/shared.png";
+  await fs.writeFile(path.join(f.vault, shared), "shared image");
+  await fs.appendFile(path.join(f.vault, f.source), `\n![Shared](/${shared})\n`);
+  await fs.writeFile(path.join(f.vault, "references/sources/other.md"), `---\ntitle: Other\ntype: Reference\n---\n\n![Shared](/${shared})\n`);
+  const api = await serverFor(f);
+  t.after(api.close);
+  const archived = await api.request("/api/v1/drive/archive", { path: f.original });
+  assert.equal(archived.status, 200, JSON.stringify(archived));
+  const history = (await api.request("/api/v1/drive/versions")).data.versions;
+  const old = history.find(item => item.kind === "version");
+  assert.ok(old);
+  const purge = id => api.request("/api/v1/drive/archive", { path: f.original, id }, "DELETE");
+  assert.equal((await purge(old.id)).status, 409);
+  await fs.writeFile(path.join(f.vault, f.original), "A live file at the same path");
+  assert.equal((await purge(archived.data.id)).status, 409);
+  await fs.unlink(path.join(f.vault, f.original));
+  assert.equal((await purge(archived.data.id)).status, 200);
+  assert.deepEqual((await api.request("/api/v1/drive/versions")).data.versions, []);
+  assert.deepEqual(await fs.readdir(path.join(f.vault, ".my-wiki/document-history")), []);
+  assert.equal(await fs.readFile(path.join(f.vault, shared), "utf8"), "shared image");
+  assert.equal((await api.request("/api/v1/drive/archive/restore", { path: f.original, id: archived.data.id })).status, 404);
+});
+
+test("reverse distillation uses saved distillation selection, isolates writes and supports retry after restart", async t => {
+  const f = await fixture(t);
+  const concept = "concepts/topic.md";
+  const remaining = "references/sources/other.md";
+  const text = sources => `---\ntitle: Topic\ntype: Concept\ndescription: Topic from remaining evidence.\nstatus: stable\nuniverses: [AI]\nsources:\n${sources.map((resource, i) => `  - id: s${i}\n    resource: /${resource}`).join("\n")}\n---\n\n# Topic\n\nSupported evidence.\n`;
+  await fs.writeFile(path.join(f.vault, concept), text([f.source, remaining]));
+  await fs.writeFile(path.join(f.vault, remaining), "---\ntitle: Other\ntype: Reference\nstatus: stable\nworkflow_status: processed\n---\n\n# Other\n\nRemaining evidence.\n");
+  let broken = true, entered = false, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const runner = {
+    info: async () => ({ available: true, provider: "opencode", providers: [{ provider: "qoder", label: "Qoder", models: [{ id: "powerful", label: "Powerful" }] }, { provider: "opencode", label: "OpenCode" }] }),
+    run: async options => {
+      assert.equal(options.provider, "qoder");
+      assert.equal(options.model, "powerful");
+      entered = true; await gate;
+      if (broken) throw new Error("simulated Agent failure");
+      await fs.writeFile(path.join(options.vault, concept), text([remaining]));
+      return { summary: "Rebuilt", remainingIssues: [] };
+    }
+  };
+  const options = { agentRunner: runner, formulaDependencyRoot: fileURLToPath(new URL("../assets/dashboard", import.meta.url)) };
+  let api = await serverFor(f, undefined, options);
+  try {
+    await api.request("/api/v1/agent/preferences", { queue: { distill: { provider: "qoder", model: "powerful" } } }, "PUT");
+    const queued = await api.request("/api/v1/drive/archive", { path: f.original });
+    assert.equal(queued.status, 202, JSON.stringify(queued));
+    await until(() => entered, Boolean);
+    assert.equal((await api.request("/api/v1/maintenance-queue")).data.items.find(item => item.stage === "unlearn").jobId, queued.data.id);
+    const busy = await api.request("/api/v1/inbox/file/uploads", { filename: "new.md", size: 5, versionPath: f.original });
+    assert.equal(busy.status, 409);
+    release();
+    await until(() => api.request(`/api/v1/jobs/${queued.data.id}`), result => result.data.status === "failed");
+    assert.ok(await fs.stat(path.join(f.vault, f.original)));
+    await api.close();
+    broken = false;
+    api = await serverFor(f, undefined, options);
+    const recovered = (await api.request("/api/v1/maintenance-queue")).data.items.find(item => item.stage === "unlearn");
+    assert.equal(recovered.jobStatus, "failed");
+    assert.match(recovered.preview, /simulated Agent failure/);
+    const retry = await api.request("/api/v1/drive/archive", { path: f.original });
+    const finished = await until(() => api.request(`/api/v1/jobs/${retry.data.id}`), result => ["complete", "failed"].includes(result.data.status));
+    assert.equal(finished.data.status, "complete", JSON.stringify(finished));
+    assert.equal((await api.request("/api/v1/maintenance-queue")).data.items.some(item => item.stage === "unlearn"), false);
+    assert.deepEqual(await fs.readdir(path.join(f.vault, ".my-wiki/document-archive-jobs")), []);
+  } finally { release(); await api.close(); }
+});
 
 test("Distillation postflight reopens the current Reference when a Concept has a dangling source citation", async t => {
   const f = await fixture(t);

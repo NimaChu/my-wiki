@@ -109,7 +109,10 @@ export async function persistExtractionArtifacts({ vault, rawBase, report, docum
   if (!report || !document) return { reportPath: "", documentPath: "" };
   const root = path.join(vault, ".my-wiki", "extractions");
   await fs.mkdir(root, { recursive: true });
-  const safeBase = String(rawBase || "document").replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 160);
+  const name = String(rawBase || "document");
+  const stem = name.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 160);
+  // Distinct Chinese titles must not share the same stripped report filename.
+  const safeBase = stem === name ? stem : `${stem}-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
   const reportFile = path.join(root, `${safeBase}.report.json`);
   const documentFile = path.join(root, `${safeBase}.document.json.gz`);
   const reportRelative = portable(path.relative(vault, reportFile));

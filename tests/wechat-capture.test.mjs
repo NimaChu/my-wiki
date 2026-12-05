@@ -26,3 +26,11 @@ test("ordinary webpages continue to use the complete HTML body", () => {
   assert.match(markdown, /# Article/);
   assert.match(markdown, /Source footer/);
 });
+
+test("long structured article blocks count toward the WeChat footer boundary", () => {
+  const article = `<div id="js_content"><p>${"开头。".repeat(30)}</p><p>推荐阅读</p><pre><code>${"正文代码。\n".repeat(80)}推荐阅读\n继续代码</code></pre><p>文章结束。</p><p>推荐阅读</p><p>推荐区内容</p></div>`;
+  const markdown = capturedHtmlToMarkdown(article, { sourceUrl: "https://mp.weixin.qq.com/s/token" });
+  assert.match(markdown, /继续代码/);
+  assert.match(markdown, /文章结束/);
+  assert.doesNotMatch(markdown, /推荐区内容/);
+});

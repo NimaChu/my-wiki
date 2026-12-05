@@ -5,6 +5,9 @@ import { captureSource } from "./capture-service.mjs";
 import { extractLocalDocument, extractionFromText, sourceTypeForLocalFile } from "./document-extractor.mjs";
 import { preserveNamedOriginal } from "./reference-filenames.mjs";
 import { isLocalNotePath } from "./note-service.mjs";
+import { isAgentImage } from "./image-agent-extractor.mjs";
+import { reextractSources } from "./reextract-source.mjs";
+import { parseFrontmatter } from "./wiki-lib.mjs";
 
 const ZIP_ENTRY_LIMIT = Number(process.env.MY_WIKI_ZIP_ENTRY_LIMIT || 2000);
 const ZIP_EXPANDED_LIMIT = Number(process.env.MY_WIKI_ZIP_EXPANDED_LIMIT_BYTES || 500 * 1024 * 1024);
@@ -23,7 +26,10 @@ export async function ingestLocalFile({
   captureMethod = "agent-file",
   snapshotReference = "",
   onSnapshot = null,
-  onProgress = null
+  onProgress = null,
+  onReference = null,
+  agentRunner = null,
+  environment = process.env
 }) {
   const uploadPath = sourcePath || filename;
   if (isIgnoredLocalEntry(uploadPath)) {
@@ -48,6 +54,31 @@ export async function ingestLocalFile({
     ? await resolvePreservedSnapshot({ vault, snapshotReference })
     : await preserveUploadedSnapshot({ vault, file, filename });
   if (typeof onSnapshot === "function") await onSnapshot(snapshot);
+  if (isAgentImage(filename)) {
+    let result;
+    if (snapshotReference) {
+      const sourceRoot = path.join(vault, "references", "sources");
+      for (const name of await fs.readdir(sourceRoot).catch(() => [])) {
+        if (!name.endsWith(".md")) continue;
+        const file = path.join(sourceRoot, name);
+        const fm = parseFrontmatter(await fs.readFile(file, "utf8"));
+        if (fm.snapshot_path === snapshot.relative && fm.extraction_method === "agent-image") {
+          result = { path: file, vaultRelative: `references/sources/${name}`, title: fm.title, snapshot: snapshot.relative };
+          break;
+        }
+      }
+    }
+    result ||= await captureSource({ vault, title: title.trim() || path.basename(filename, path.extname(filename)), sourceType: "image", collection, suggestedUniverse,
+      snapshotReference: snapshot.relative, originalFilename: filename, sourcePath, captureMethod,
+      content: "<!-- Awaiting image transcription by the configured repair Agent. -->", extractionStatus: "pending", extractionMethod: "agent-image", initialStatus: "needs-followup", requireSnapshot: true, shouldMirrorImages: false });
+    await onReference?.(result);
+    const batch = await reextractSources({ vault, source: result.vaultRelative, dependencyRoot, environment, agentRunner, onProgress });
+    const extracted = batch.results[0];
+    const fm = parseFrontmatter(await fs.readFile(result.path, "utf8"));
+    return { kind: "file", count: 1, items: [{ ...result, ...extracted, path: result.path, vaultRelative: result.vaultRelative,
+      textExtraction: fm.extraction_status, extractedUnits: fm.extracted_units, followupReasons: fm.followup_reasons,
+      extractionReport: fm.extraction_report, extractionDocumentIr: fm.extraction_document_ir, extractionMessage: extracted.message || "" }] };
+  }
   const extracted = await extractLocalDocument({
     file: snapshot.file,
     filename,

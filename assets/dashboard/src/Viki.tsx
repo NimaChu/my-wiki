@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, type CSSProperties, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bot, BookOpen, Check, ChevronDown, CirclePause, Copy, Download, Globe2, HardDriveDownload, History, Layers3, Maximize2, MessageSquarePlus, Minimize2, MoveDiagonal2, NotebookPen, PawPrint, SendHorizontal, Trash2, X } from "lucide-react";
 import { AgentAnswer, AgentInfo, AgentPreferences, AnswerStream, Job, localApi, PetAppearance, UniverseSummary, waitForAnswer, waitForJob } from "./api";
@@ -251,7 +251,7 @@ function GalaxyScopePicker({
   );
 }
 
-export function Viki({ language, onOpenDocument, standalone = false }: { language: Language; onOpenDocument: (path: string) => void; standalone?: boolean }) {
+export function Viki({ language, onOpenDocument, standalone = false, headerActions }: { language: Language; onOpenDocument: (path: string) => void; standalone?: boolean; headerActions?: ReactNode }) {
   const l = copy[language];
   const [windowOpen, setOpen] = useState(false);
   const [windowFullscreen, setFullscreen] = useState(false);
@@ -917,7 +917,7 @@ export function Viki({ language, onOpenDocument, standalone = false }: { languag
                             <button type="button" role="menuitem" onClick={() => void exportConversationLocally(item).catch((nextError) => setError(`${errorMessage(nextError)} ${l.retry}`))}>
                               <HardDriveDownload size={15} />{l.exportLocal}
                             </button>
-                            {!standalone ? <button type="button" role="menuitem" onClick={() => void exportConversationToNote(item).catch((nextError) => setError(`${errorMessage(nextError)} ${l.retry}`))}>
+                            {!standalone || headerActions ? <button type="button" role="menuitem" onClick={() => void exportConversationToNote(item).catch((nextError) => setError(`${errorMessage(nextError)} ${l.retry}`))}>
                               <NotebookPen size={15} />{l.exportNote}
                             </button> : null}
                           </div>
@@ -979,6 +979,7 @@ export function Viki({ language, onOpenDocument, standalone = false }: { languag
               ) : null}
             </div>
             <div className="viki-status">
+              {headerActions}
               {standalone ? <button type="button" aria-label={l.newConversation} onClick={newConversation}><MessageSquarePlus size={20} /></button> : null}
               <div className="viki-header-actions is-leading">
                 {!fullscreen ? <button

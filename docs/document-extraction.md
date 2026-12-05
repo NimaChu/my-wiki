@@ -18,10 +18,20 @@ The untouched input remains under `references/originals/`. Runtime extraction ar
 
 ## Engine responsibilities
 
+Public Xiaohongshu URLs use a local video/audio adapter before this shared evidence contract: preserve MP4, transcribe bounded audio segments, then persist timestamp provenance in IR and write the same extraction report and Reference. See [Video transcription](video-transcription.md).
+
 - `mineru`: primary PDF parser, optimized for Chinese technical documents, formulas, tables, and page-local images.
 - `docling`: structured adapter for Office, OpenDocument, EPUB, and PDF fallback. Its JSON is mapped into My Wiki blocks with type, reading order, page, bounding box, and provenance.
 - `agent-vision`: built-in page-only visual repair inspired by doc7's method. My Wiki renders selected risk pages and attaches them to an existing OpenCode or Codex CLI session. It never replaces a complete document wholesale, and a deterministic differential gate decides whether each candidate is accepted.
 - `pdfjs` and `tesseract`: degraded local fallbacks when high-fidelity engines are unavailable.
+
+## Standalone images
+
+Raster image uploads preserve their original and immediately create a Reference scaffold with `extraction_status: pending`. The configured repair Agent then receives the image and edits a staged Markdown draft in an isolated workspace. The service reads its written content, runs the shared evidence gates, and writes the Reference, IR and report. Image updates and manual Repair use the same visual path. SVG accessible-text extraction and PDF routing are unchanged.
+
+This path uses the saved repair CLI/model (currently Codex/OpenCode native image attachments), never a separately chosen default or a Tesseract fallback. An unavailable CLI or a model that cannot inspect images leaves the Reference in `needs-followup`. Unreadable text, remaining Agent findings, malformed tables, empty drafts, repetition, encoding and formula failures also block distillation. Reports label the result `automatic-unreviewed`: deterministic checks and model self-review cannot prove that no small print was omitted. Agent failure preserves any previously captured body; retries reuse the Reference and original.
+
+Image transcription uses the existing two-slot repair/distillation Agent lane. It does not consume the separate local document-extraction lane. Normal image uploads start automatically; subsequent manual repairs remain explicit user actions.
 
 An engine that actually ran and failed is not hidden by a lower-fidelity fallback. `auto` routing may move to the next engine only when the preferred engine reports `unavailable`.
 
@@ -61,3 +71,6 @@ MY_WIKI_VISUAL_REPAIR_TIMEOUT_MS=1800000
 ```
 
 Run `npm run document:doctor` to inspect the effective local capabilities.
+### Webpage Markdown fidelity
+
+Web capture keeps the existing verification-page check, WeChat article scope, offline snapshot, and attachment pipeline. The Markdown converter preserves preformatted code and rectangular tables. It converts explicitly paired HTML footnotes to Markdown footnotes; unmatched links are not turned into dangling footnote markers. Merged or nested table layouts remain available in the offline HTML rather than being represented as misleading Markdown grids. Asset capture and attachment checks ignore image syntax inside code examples. No Obsidian or Defuddle runtime is required.

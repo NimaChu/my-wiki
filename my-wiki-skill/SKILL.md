@@ -19,6 +19,7 @@ Without a saved remote connection, normal My Wiki, knowledge-base, Dashboard, an
 | Capture a URL, document, folder, or image bundle | [Ingest workflow](references/workflows.md#ingest) |
 | Create, import, export, delete, or ingest a quick note | [Quick notes](references/quick-notes.md) |
 | Distill, repair, or inspect knowledge health | [Maintenance workflow](references/workflows.md#maintain) |
+| Archive or restore a document and withdraw its knowledge contribution | [Document archival](references/workflows.md#archive-a-document) |
 | Galaxy naming, Concept/Reference structure, and OKF metadata | [Knowledge model](references/knowledge-model.md) |
 | Evidence gates, OCR quality, formula review, and closure | [Evidence rules](references/evidence-rules.md) |
 | Import or export a knowledge galaxy | [Sharing workflow](references/workflows.md#share-a-galaxy) |

@@ -194,10 +194,12 @@ function reference({ title, slug, galaxy }) {
 
 test("maintenance UI confirms batch counts and labels distillation explicitly", async () => {
   const main = await readFile(new URL("../assets/dashboard/src/main.tsx", import.meta.url), "utf8");
-  assert.match(main, /maintainBatchConfirm/);
-  assert.match(main, /selectedNodes\.filter\(\(node\) => node\.status === "needs-followup"\)\.length/);
-  assert.match(main, /processNodes\(batchNodes, true\)/);
-  assert.match(main, /awaitingDistillation: "待蒸馏"/);
+  const queue = await readFile(new URL("../assets/dashboard/src/QueueSummary.tsx", import.meta.url), "utf8");
+  const i18n = await readFile(new URL("../assets/dashboard/src/dashboard-i18n.ts", import.meta.url), "utf8");
+  assert.match(queue, /maintainBatchConfirm/);
+  assert.match(queue, /selectedNodes\.filter\(\(node\) => node\.status === "needs-followup"\)\.length/);
+  assert.match(queue, /processNodes\(batchNodes, true\)/);
+  assert.match(i18n, /awaitingDistillation: "待蒸馏"/);
   assert.match(main, /map\(galaxyKey\)/);
   assert.match(main, /hidden\.has\(galaxyKey\(name\)\)/);
 });

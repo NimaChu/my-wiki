@@ -2,19 +2,16 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "rea
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
-  AlertTriangle,
   Check,
   Edit3,
   Eye,
   LoaderCircle,
   PanelLeft,
   Save,
-  Sparkles,
   Trash2,
-  Wrench,
   X
 } from "lucide-react";
-import { AgentInfo, AgentPreferences, AgentTaskSelection, InboxItem, Job, localApi, MaintenanceResult, MarkdownDocument, RepairResult, TaskProgress, waitForJob } from "./api";
+import { localApi, MarkdownDocument } from "./api";
 import {
   centeredPairAxis,
   isUniverseOverviewMode,
@@ -26,7 +23,7 @@ import { Viki } from "./Viki";
 import { MobileViki, useMobileChat } from "./MobileViki";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { SettingsMenu } from "./SettingsMenu";
-import { maintenanceStageLabel } from "./maintenance-status";
+import { I18nContext, Language, detectInitialLanguage, translatorFor, useI18n, localizedStatus } from "./dashboard-i18n";
 import { markdownDocumentStats, markdownOutline, type MarkdownOutlineItem } from "./markdown-workspace";
 import type { DocumentLink } from "./markdown-rendering";
 import { visibleGalaxyStats } from "./overview-stats.js";
@@ -36,6 +33,7 @@ import "./mobile-chat.css";
 const RichMarkdown = lazy(() => import("./RichMarkdown"));
 const DocumentPreview = lazy(() => import("./DocumentPreview"));
 const MarkdownLiveEditor = lazy(() => import("./MarkdownLiveEditor"));
+const QueueSummary = lazy(() => import("./QueueSummary").then((module) => ({ default: module.QueueSummary })));
 
 type WikiNode = {
   id: string;
@@ -135,300 +133,6 @@ const initialFilters: Filters = {
   query: ""
 };
 
-type Language = "en" | "zh";
-type CopyVariables = Record<string, string | number>;
-
-const copy = {
-  en: {
-    graphUnavailable: "Graph unavailable",
-    loadingGraph: "Loading graph",
-    localWorkspace: "My second brain",
-    searchAndFilter: "Search My Wiki knowledge",
-    search: "Search",
-    searchPlaceholder: "Search concepts, tags, paths",
-    clearSearch: "Clear search",
-    universe: "Knowledge galaxy",
-    allUniverses: "Knowledge universe",
-    universeCount: "{count} galaxies",
-    back: "Back",
-    evidenceTitle: "Evidence: {title}",
-    neighbors: "Nearby concept planets",
-    degree: "Degree",
-    high: "High",
-    graphAria: "My Wiki knowledge universe",
-    resizePanel: "Resize information panel",
-    language: "Language",
-    switchChinese: "Switch to Chinese",
-    switchEnglish: "Switch to English",
-    selectNode: "Select a concept planet",
-    evidence: "Evidence ({count})",
-    backToKnowledge: "Back to Knowledge",
-    status: "Status",
-    type: "Type",
-    links: "Links",
-    backlinks: "Backlinks",
-    noWikiText: "No concept content available",
-    attention: "Attention",
-    brokenPrefix: "Broken",
-    gatePrefix: "Gate",
-    evidenceLinks: "Evidence Links",
-    connectedPages: "Connected Pages",
-    noConnectedPages: "No connected pages",
-    wikiEvidenceSummary: "{wiki} concept planets, {raw} references",
-    visible: "Visible",
-    wiki: "Concept planets",
-    raw: "References",
-    tags: "Tags",
-    statuses: "Statuses",
-    pending: "Awaiting maintenance",
-    inbox: "Inbox",
-    processed: "Maintained",
-    broken: "Broken",
-    centralWikiPages: "Central Concept Planets",
-    linkStatus: "{count} links / {status}",
-    vaultOverview: "Vault Overview",
-    graphHealth: "Graph health for visible knowledge galaxies",
-    maintenanceQueue: "Maintenance Queue",
-    queueSettings: "Queue agent settings",
-    distillAgent: "Distillation",
-    repairAgent: "Repair",
-    agentCli: "Agent CLI",
-    agentModel: "Model",
-    cliDefault: "CLI default",
-    savedSelection: "Saved selection",
-    noPendingRaw: "No references awaiting maintenance",
-    processBatch: "Maintain batch",
-    maintainBatchConfirm: "Start batch maintenance for {distill} references awaiting distillation and {repair} references awaiting repair?",
-    awaitingDistillation: "Awaiting distillation",
-    deleteBatch: "Delete all",
-    deletingBatch: "Deleting",
-    deleteBatchConfirm: "Delete all {count} items awaiting maintenance and their unshared uploaded files? This cannot be undone.",
-    deleteBatchPartial: "Deleted {deleted} items; {failed} could not be deleted.",
-    processItem: "Maintain this item",
-    resolveFollowupFirst: "Resolve the follow-up before maintenance",
-    deleteQueueItem: "Delete this queue item",
-    deleteQueueConfirm: "Delete \"{title}\" and its unshared uploaded files? This cannot be undone.",
-    processingBatch: "Maintaining",
-    maintenanceComplete: "Batch maintenance complete",
-    maintenanceFailed: "Maintenance failed",
-    agentUnavailable: "Local agent unavailable",
-    lintRemaining: "{count} vault health issues remain",
-    backToGraph: "Back to graph",
-    readingMode: "Read",
-    editingMode: "Edit",
-    liveEditingMode: "Live editing",
-    documentOutline: "Document outline",
-    noDocumentOutline: "No headings in this document",
-    editDocument: "Edit document",
-    saveDocument: "Save document",
-    cancelEditing: "Cancel editing",
-    loadingDocument: "Loading document",
-    renderingDocument: "Rendering document",
-    renderMoreDocument: "Render more pages",
-    retry: "Retry",
-    savingDocument: "Saving",
-    documentSaved: "Saved",
-    unsavedChanges: "You have unsaved changes. Close this document?",
-    editorPlaceholder: "Start writing Markdown...",
-    uploadingImage: "Adding image",
-    imageUploadFailed: "Could not add image",
-    documentStats: "{words} words · {characters} characters · {lines} lines",
-    unsavedDocument: "Unsaved",
-    imageUnavailable: "Local image unavailable",
-    repairItem: "Repair this reference",
-    repairingItem: "Repairing reference",
-    repairComplete: "Reference repair complete",
-    repairStillBlocked: "Reference still needs follow-up",
-    repairFailed: "Reference repair failed",
-    queuedTask: "Queued",
-    extractingTask: "Extracting",
-    distillingTask: "Distilling",
-    repairingTask: "Repairing"
-  },
-  zh: {
-    graphUnavailable: "知识图谱不可用",
-    loadingGraph: "正在加载知识图谱",
-    localWorkspace: "我的第二大脑",
-    searchAndFilter: "搜索 My Wiki 知识",
-    search: "搜索",
-    searchPlaceholder: "搜索概念、标签或路径",
-    clearSearch: "清空搜索",
-    universe: "知识星系",
-    allUniverses: "知识宇宙",
-    universeCount: "{count} 个星系",
-    back: "返回",
-    evidenceTitle: "证据：{title}",
-    neighbors: "邻近概念星球",
-    degree: "连接度",
-    high: "高",
-    graphAria: "My Wiki 知识宇宙",
-    resizePanel: "调整信息面板宽度",
-    language: "语言",
-    switchChinese: "切换为中文",
-    switchEnglish: "切换为英文",
-    selectNode: "请选择一个概念星球",
-    evidence: "查看证据（{count}）",
-    backToKnowledge: "返回知识层",
-    status: "状态",
-    type: "类型",
-    links: "链接",
-    backlinks: "反向链接",
-    noWikiText: "暂无概念正文",
-    attention: "需要注意",
-    brokenPrefix: "断裂链接",
-    gatePrefix: "维护门槛",
-    evidenceLinks: "证据链接",
-    connectedPages: "关联页面",
-    noConnectedPages: "暂无关联页面",
-    wikiEvidenceSummary: "{wiki} 个概念星球，{raw} 条参考资料",
-    visible: "当前显示",
-    wiki: "概念星球",
-    raw: "参考资料",
-    tags: "标签",
-    statuses: "状态类型",
-    pending: "待维护",
-    inbox: "收件箱",
-    processed: "已维护",
-    broken: "断裂链接",
-    centralWikiPages: "核心概念星球",
-    linkStatus: "{count} 条链接 / {status}",
-    vaultOverview: "知识库概览",
-    graphHealth: "当前显示星系的图谱健康与维护状态",
-    maintenanceQueue: "维护队列",
-    queueSettings: "队列 Agent 设置",
-    distillAgent: "蒸馏",
-    repairAgent: "修复",
-    agentCli: "Agent CLI",
-    agentModel: "模型",
-    cliDefault: "CLI 默认",
-    savedSelection: "已保存设置",
-    noPendingRaw: "没有待维护的参考资料",
-    processBatch: "批量维护",
-    maintainBatchConfirm: "将开始维护：待蒸馏 {distill} 条，待修复 {repair} 条。确认继续吗？",
-    awaitingDistillation: "待蒸馏",
-    deleteBatch: "批量删除",
-    deletingBatch: "正在删除",
-    deleteBatchConfirm: "确定删除全部 {count} 条待维护资料及其未被其他条目共享的上传文件吗？此操作无法撤销。",
-    deleteBatchPartial: "已删除 {deleted} 条，另有 {failed} 条因引用保护等原因无法删除。",
-    processItem: "维护此条知识",
-    resolveFollowupFirst: "请先解决待跟进问题，再进行维护",
-    deleteQueueItem: "删除此条待维护资料",
-    deleteQueueConfirm: "确定删除“{title}”及其未被其他条目共享的上传文件吗？此操作无法撤销。",
-    processingBatch: "正在维护",
-    maintenanceComplete: "本批维护完成",
-    maintenanceFailed: "维护失败",
-    agentUnavailable: "本地 Agent 不可用",
-    lintRemaining: "仍有 {count} 个知识库健康问题",
-    backToGraph: "返回图谱",
-    readingMode: "阅读",
-    editingMode: "编辑",
-    liveEditingMode: "实时编辑",
-    documentOutline: "文档大纲",
-    noDocumentOutline: "本文档没有标题",
-    editDocument: "编辑文档",
-    saveDocument: "保存文档",
-    cancelEditing: "取消编辑",
-    loadingDocument: "正在加载文档",
-    renderingDocument: "正在渲染文档",
-    renderMoreDocument: "继续渲染后续页面",
-    retry: "重试",
-    savingDocument: "正在保存",
-    documentSaved: "已保存",
-    unsavedChanges: "文档还有未保存的修改，确定关闭吗？",
-    editorPlaceholder: "开始编写 Markdown...",
-    uploadingImage: "正在添加图片",
-    imageUploadFailed: "图片添加失败",
-    documentStats: "{words} 词 · {characters} 字符 · {lines} 行",
-    unsavedDocument: "未保存",
-    imageUnavailable: "本地图片不可用",
-    repairItem: "修复这条参考资料",
-    repairingItem: "正在修复参考资料",
-    repairComplete: "参考资料修复完成",
-    repairStillBlocked: "参考资料仍需跟进",
-    repairFailed: "参考资料修复失败",
-    queuedTask: "等待执行",
-    extractingTask: "正在提取",
-    distillingTask: "正在蒸馏",
-    repairingTask: "正在修复"
-  }
-} as const;
-
-type CopyKey = keyof typeof copy.en;
-type Translator = (key: CopyKey, variables?: CopyVariables) => string;
-
-const I18nContext = React.createContext<{ language: Language; t: Translator }>({
-  language: "en",
-  t: (key) => copy.en[key]
-});
-
-function detectInitialLanguage(): Language {
-  try {
-    const saved = window.localStorage.getItem("my-wiki-language");
-    if (saved === "en" || saved === "zh") return saved;
-  } catch {
-    // Browser storage can be unavailable in hardened local profiles.
-  }
-  const systemLanguage = window.navigator.languages?.[0] ?? window.navigator.language ?? "en";
-  return systemLanguage.toLowerCase().startsWith("zh") ? "zh" : "en";
-}
-
-function translatorFor(language: Language): Translator {
-  return (key, variables = {}) => Object.entries(variables).reduce(
-    (text, [name, value]) => text.split(`{${name}}`).join(String(value)),
-    copy[language][key] as string
-  );
-}
-
-function useI18n() {
-  return React.useContext(I18nContext);
-}
-
-function localizedStatus(value: string, language: Language) {
-  if (language === "en") return value;
-  const statuses: Record<string, string> = {
-    active: "有效",
-    inbox: "待维护",
-    processed: "已维护",
-    "needs-followup": "待跟进",
-    stale: "已过期",
-    unknown: "未知"
-  };
-  return statuses[value.toLowerCase()] ?? value;
-}
-
-function localizedFollowupReason(value: string, language: Language) {
-  const reason = value.trim().toLowerCase();
-  if (reason.startsWith("missing-visual-evidence:")) {
-    const detail = value.slice(value.indexOf(":") + 1).replace(/^pages=/i, language === "zh" ? "页码 " : "pages ");
-    return language === "zh" ? `PDF 页面图片或图形证据缺失（${detail}）` : `PDF visual evidence is missing (${detail})`;
-  }
-  if (reason.startsWith("formula-syntax-error:")) {
-    const detail = value.slice(value.indexOf(":") + 1).replace(/^pages=/i, language === "zh" ? "页码 " : "pages ");
-    return language === "zh" ? `公式语法无法渲染（${detail}）` : `Formula syntax cannot render (${detail})`;
-  }
-  if (reason.startsWith("formula-strict-warning:")) {
-    const detail = value.slice(value.indexOf(":") + 1).replace(/^pages=/i, language === "zh" ? "页码 " : "pages ");
-    return language === "zh" ? `公式结构可疑（${detail}）` : `Formula structure needs repair (${detail})`;
-  }
-  const messages: Record<string, { en: string; zh: string }> = {
-    "extraction:low-quality": { en: "PDF OCR quality is too low", zh: "PDF OCR 质量不足" },
-    "extraction:failed": { en: "File extraction failed", zh: "文件提取失败" },
-    "extraction:partial": { en: "File extraction is incomplete", zh: "文件提取不完整" },
-    "extraction:empty": { en: "No readable content was extracted", zh: "未提取到可读正文" },
-    "extraction:skipped-large": { en: "File exceeds the automatic extraction limit", zh: "文件超出自动提取范围" },
-    "capture:needs-followup": { en: "The captured source needs review", zh: "来源内容需要人工检查" }
-  };
-  const message = messages[reason];
-  if (message) return message[language];
-  return language === "zh" ? `需要跟进：${value}` : `Follow-up required: ${value}`;
-}
-
-function localizedVisualGap(pages: number[], language: Language) {
-  const detail = pages.join(", ");
-  return language === "zh"
-    ? `疑似缺失 PDF 页面图片或图形证据（页码 ${detail}）`
-    : `PDF page images or visual evidence may be missing (pages ${detail})`;
-}
 
 function localizedType(value: string, language: Language) {
   if (language === "en") return value;
@@ -472,6 +176,8 @@ function DashboardApp() {
   const [isResizingPanel, setIsResizingPanel] = useState(false);
   const [markdownPath, setMarkdownPath] = useState<string | null>(null);
   const [readingFromViki, setReadingFromViki] = useState(false);
+  const [libraryHost, setLibraryHost] = useState<HTMLDivElement | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const hasLoadedGraph = useRef(false);
   const t = useMemo(() => translatorFor(language), [language]);
   const i18n = useMemo(() => ({ language, t }), [language, t]);
@@ -705,7 +411,7 @@ function DashboardApp() {
     ? t("evidenceTitle", { title: evidenceCenter.title })
     : focusedGroup
       ? groupLabelText(focusedGroup, language)
-      : graphScope === "local" ? t("neighbors") : t("allUniverses");
+      : graphScope === "local" ? t("neighbors") : null;
 
   const navigateBack = () => {
     if (graphMode === "evidence") {
@@ -799,7 +505,7 @@ function DashboardApp() {
               ) : null}
             </span>
           </label>
-          <WorkspaceActions language={language} />
+          <WorkspaceActions language={language} libraryHost={libraryHost} onLibraryOpenChange={setLibraryOpen} />
           <SettingsMenu language={language} />
           <div className="language-control">
             <div className="language-switch" role="group" aria-label={t("language")}>
@@ -828,11 +534,12 @@ function DashboardApp() {
       </header>
 
       <section className="graph-stage">
+        <div className="graph-content" hidden={libraryOpen}>
         <div className="graph-layer-bar">
           <button className="hierarchy-button" disabled={!canNavigateBack} onClick={navigateBack}>
             {t("back")}
           </button>
-          <strong>{layerTitle}</strong>
+          {layerTitle && <strong>{layerTitle}</strong>}
           <DegreeLegend />
         </div>
         <GraphView
@@ -858,6 +565,8 @@ function DashboardApp() {
           onPan={panByDrag}
           onRotate={rotateByDrag}
         />
+        </div>
+        <div className="library-stage" ref={setLibraryHost} hidden={!libraryOpen} />
       </section>
 
       <aside className="right-panel">
@@ -1770,7 +1479,7 @@ function GlobalOverview({
   visibleEdges: number;
   onSelect: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const scopedStats = useMemo(() => visibleGalaxyStats(graph), [graph]);
   return (
     <section className="global-overview">
@@ -1779,7 +1488,7 @@ function GlobalOverview({
         <p>{t("graphHealth")}</p>
       </header>
       <Stats stats={scopedStats} visibleEdges={visibleEdges} />
-      <QueueSummary graph={graph} nodeById={nodeById} onSelect={onSelect} />
+      <Suspense fallback={null}><QueueSummary language={language} graph={graph} nodeById={nodeById} onSelect={onSelect} /></Suspense>
     </section>
   );
 }
@@ -1848,408 +1557,6 @@ function Stats({ graph, stats, visibleEdges, items }: { graph?: WikiGraph; stats
   );
 }
 
-function QueueSummary({ graph, nodeById, onSelect }: { graph: WikiGraph; nodeById: Map<string, WikiNode>; onSelect: (id: string) => void }) {
-  const { language, t } = useI18n();
-  const [queueItems, setQueueItems] = useState<InboxItem[]>([]);
-  const [queueLoaded, setQueueLoaded] = useState(false);
-  const queueVersions = useRef(new Map<string, string>());
-  const captureItems = queueItems.filter((item) => item.stage === "upload" || (item.stage === "extract" && item.jobStatus !== "failed") || !item.path);
-  const queueByPath = new Map(queueItems.filter((item) => item.path).map((item) => [item.path, item]));
-  const queueSignature = queueItems.map((item) => `${item.path}:${item.documentVersion}:${item.stage}:${item.jobStatus}`).join("|");
-  useEffect(() => { window.dispatchEvent(new Event("my-wiki:graph-updated")); }, [queueSignature]);
-  const extractingIds = new Set(captureItems.map((item) => item.path.replace(/\.md$/i, "")));
-  const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
-  const ids = [...new Set([...graph.queues.inbox, ...graph.queues.needsFollowup, ...graph.queues.stale])]
-    .filter((id) => id.startsWith("references/sources/") && !deletedIds.has(id) && !extractingIds.has(id));
-  const nodes: WikiNode[] = queueLoaded
-    ? queueItems.filter(item => item.path && !captureItems.includes(item)).map(item => {
-        const id = item.path.replace(/\.md$/i, "");
-        const known = nodeById.get(id);
-        return { ...known, id, path: item.path, title: item.title, type: "Reference", status: item.referenceStatus || item.status,
-          tags: known?.tags || [], out: known?.out || [], backlinks: known?.backlinks || [],
-          followupReasons: item.followupReasons || [], visualGapPages: item.visualGapPages || [] };
-      }).filter(node => !deletedIds.has(node.id))
-    : ids.map((id) => nodeById.get(id)).filter(Boolean) as WikiNode[];
-  const batchNodes = nodes.slice(0, 500);
-  const [agentState, setAgentState] = useState<AgentInfo | null>(null);
-  const [activeJobs, setActiveJobs] = useState<Map<string, Job>>(() => new Map());
-  const [pendingPaths, setPendingPaths] = useState<Set<string>>(() => new Set());
-  const [deletingPath, setDeletingPath] = useState<string | null>(null);
-  const [deletingBatch, setDeletingBatch] = useState(false);
-  const [result, setResult] = useState<MaintenanceResult | null>(null);
-  const [repairResult, setRepairResult] = useState<RepairResult | null>(null);
-  const [error, setError] = useState("");
-  const [errorAction, setErrorAction] = useState<"maintenance" | "repair">("maintenance");
-  const [queueAgentSettings, setQueueAgentSettings] = useState<QueueAgentSettings>(() => loadQueueAgentSettings());
-
-  useEffect(() => {
-    let revision = 0;
-    let cancelled = false;
-    const refresh = async () => {
-      const request = ++revision;
-      void localApi.inbox().then(({ items }) => {
-        if (cancelled || request !== revision) return;
-        if (items.some(item => item.path && queueVersions.current.has(item.path) && queueVersions.current.get(item.path) !== (item.documentVersion || ""))) {
-          setResult(null); setRepairResult(null); setError("");
-        }
-        queueVersions.current = new Map(items.filter(item => item.path).map(item => [item.path, item.documentVersion || ""]));
-        setQueueItems(items);
-        setQueueLoaded(true);
-      }).catch(() => {});
-      const [agent, preferences] = await Promise.all([
-        localApi.agent(),
-        localApi.agentPreferences().catch(() => null)
-      ]);
-      if (cancelled || request !== revision) return;
-      setAgentState(agent);
-      setActiveJobs(new Map((agent.activeRawJobs || []).flatMap((job) => rawJobPath(job) ? [[rawJobPath(job), job] as const] : [])));
-      setQueueAgentSettings((current) => mergeQueueAgentSettings(current, preferences?.queue));
-    };
-    void refresh().catch(() => setAgentState(null));
-    const timer = window.setInterval(() => void refresh().catch(() => {}), 1500);
-    const update = () => { void refresh().catch(() => {}); };
-    window.addEventListener("my-wiki:agent-preferences-updated", update);
-    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("my-wiki:agent-preferences-updated", update); };
-  }, []);
-
-  useEffect(() => {
-    if (!agentState?.available) return;
-    setQueueAgentSettings((current) => initializeQueueAgentSettings(agentState, current));
-  }, [agentState]);
-
-  useEffect(() => {
-    persistQueueAgentSettings(queueAgentSettings);
-  }, [queueAgentSettings]);
-
-  const processNodes = async (selectedNodes: WikiNode[], confirmBatch = false) => {
-    if (selectedNodes.length === 0 || !agentState?.available) return;
-    if (confirmBatch) {
-      const repair = selectedNodes.filter((node) => node.status === "needs-followup").length;
-      const distill = selectedNodes.length - repair;
-      if (!window.confirm(t("maintainBatchConfirm", { distill, repair }))) return;
-    }
-    setError("");
-    setErrorAction("maintenance");
-    setResult(null);
-    setRepairResult(null);
-    const selectedPaths = selectedNodes.map((node) => node.path);
-    setPendingPaths((current) => new Set([...current, ...selectedPaths]));
-    try {
-      const preferences = await localApi.agentPreferences();
-      const normalizedSettings = effectiveQueueAgentSettings(agentState, mergeQueueAgentSettings(queueAgentSettings, preferences.queue));
-      const distillSelection = normalizedSettings.distill;
-      const outcome = selectedNodes.length === 1 && selectedNodes[0].status !== "needs-followup"
-        ? { jobs: [await localApi.maintain([selectedNodes[0].path], 1, distillSelection)] }
-        : await localApi.maintainBatch(selectedNodes.map((node) => node.path), selectedNodes.length, normalizedSettings);
-      setActiveJobs((current) => new Map([
-        ...current,
-        ...outcome.jobs.flatMap((job) => rawJobPath(job) ? [[rawJobPath(job), job] as const] : [])
-      ]));
-      setPendingPaths((current) => new Set([...current].filter((item) => !selectedPaths.includes(item))));
-      const settled = await Promise.allSettled(outcome.jobs.map(async (job) => {
-        try {
-          return await waitForJob(job);
-        } finally {
-          window.dispatchEvent(new Event("my-wiki:graph-updated"));
-          const agent = await localApi.agent().catch(() => null);
-          if (agent) setAgentState(agent);
-        }
-      }));
-      const completed = settled.flatMap((item) => item.status === "fulfilled" ? [item.value] : []);
-      const latestMaintenance = [...completed].reverse().find((job) => job.type === "agent-maintenance");
-      if (latestMaintenance?.result) setResult(latestMaintenance.result as MaintenanceResult);
-      const failed = settled.filter((item) => item.status === "rejected");
-      if (failed.length) setError(failed.map((item) => item.status === "rejected" ? item.reason?.message || String(item.reason) : "").join("；"));
-      setAgentState(await localApi.agent());
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
-      localApi.agent().then(setAgentState).catch(() => {});
-    } finally {
-      setPendingPaths((current) => new Set([...current].filter((item) => !selectedPaths.includes(item))));
-    }
-  };
-
-  const repairNode = async (node: WikiNode) => {
-    if (node.status !== "needs-followup" || activeJobs.has(node.path) || pendingPaths.has(node.path) || !agentState?.available) return;
-    setError("");
-    setErrorAction("repair");
-    setResult(null);
-    setRepairResult(null);
-    setPendingPaths((current) => new Set(current).add(node.path));
-    try {
-      const preferences = await localApi.agentPreferences();
-      const normalizedSettings = effectiveQueueAgentSettings(agentState, mergeQueueAgentSettings(queueAgentSettings, preferences.queue));
-      const initial = await localApi.repair(node.path, normalizedSettings.repair);
-      setActiveJobs((current) => new Map(current).set(node.path, initial));
-      setPendingPaths((current) => { const next = new Set(current); next.delete(node.path); return next; });
-      const complete = await waitForJob(initial);
-      setRepairResult(complete.result as RepairResult);
-      setAgentState(await localApi.agent());
-      window.dispatchEvent(new Event("my-wiki:graph-updated"));
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
-      localApi.agent().then(setAgentState).catch(() => {});
-    } finally {
-      setPendingPaths((current) => { const next = new Set(current); next.delete(node.path); return next; });
-    }
-  };
-
-  const deleteNode = async (node: WikiNode) => {
-    if (activeJobs.has(node.path) || pendingPaths.has(node.path) || deletingPath || deletingBatch) return;
-    if (!window.confirm(t("deleteQueueConfirm", { title: node.title }))) return;
-    setDeletingPath(node.path);
-    setError("");
-    setResult(null);
-    setRepairResult(null);
-    try {
-      await localApi.deleteQueueItem(node.path);
-      setDeletedIds((current) => new Set(current).add(node.id));
-      window.dispatchEvent(new Event("my-wiki:graph-updated"));
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
-    } finally {
-      setDeletingPath(null);
-    }
-  };
-
-  const deleteAllNodes = async () => {
-    if (nodes.length === 0 || deletingPath || deletingBatch) return;
-    if (!window.confirm(t("deleteBatchConfirm", { count: nodes.length }))) return;
-    setDeletingBatch(true);
-    setError("");
-    setResult(null);
-    setRepairResult(null);
-    try {
-      const outcome = await localApi.deleteQueueItems(nodes.map((node) => node.path));
-      const deletedPaths = new Set(outcome.deleted.map((item) => item.path));
-      setDeletedIds((current) => {
-        const next = new Set(current);
-        for (const node of nodes) if (deletedPaths.has(node.path)) next.add(node.id);
-        return next;
-      });
-      if (outcome.failed.length > 0) {
-        setError(t("deleteBatchPartial", { deleted: outcome.count, failed: outcome.failed.length }));
-      }
-      window.dispatchEvent(new Event("my-wiki:graph-updated"));
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
-    } finally {
-      setDeletingBatch(false);
-    }
-  };
-
-  return (
-    <section className="queue-panel">
-      <div className="queue-heading">
-        <h2>{t("maintenanceQueue")} <span className="queue-count">{nodes.length + captureItems.length}</span></h2>
-        <div className="queue-heading-actions">
-          <button
-            type="button"
-            className="maintenance-button"
-            disabled={batchNodes.length === 0 || Boolean(deletingPath) || deletingBatch || !agentState?.available}
-            title={agentState?.available === false ? t("agentUnavailable") : t("processBatch")}
-            onClick={() => void processNodes(batchNodes, true)}
-          >
-            <Sparkles size={14} />
-            {t("processBatch")}
-          </button>
-          <button
-            type="button"
-            className="batch-delete-button"
-            disabled={nodes.length === 0 || Boolean(deletingPath) || deletingBatch}
-            title={t("deleteBatch")}
-            onClick={() => void deleteAllNodes()}
-          >
-            {deletingBatch ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
-            {deletingBatch ? t("deletingBatch") : t("deleteBatch")}
-          </button>
-        </div>
-      </div>
-      {nodes.length === 0 && captureItems.length === 0 ? (
-        <p className="muted">{t("noPendingRaw")}</p>
-      ) : (
-        <div className="queue-list">
-          {captureItems.map((item) => (
-            <div className="queue-item queue-item-extracting" key={`capture:${item.jobId}`}>
-              <div className="queue-item-main">
-                <strong>{item.title}</strong>
-                <span>{maintenanceStageLabel(item, language)}</span>
-                {item.jobStatus === "failed" ? <small>{item.preview}</small> : null}
-                {item.progress ? <QueueProgress progress={item.progress} language={language} /> : null}
-              </div>
-              <div className="queue-item-actions">{item.jobStatus === "failed" ? <AlertTriangle size={14} /> : <LoaderCircle className="spin" size={14} />}</div>
-            </div>
-          ))}
-          {nodes.map((node) => (
-            <div className="queue-item" key={node.id}>
-              <button className="queue-item-main" type="button" onClick={() => onSelect(node.id)}>
-                <strong>{node.title}</strong>
-                <span>{pendingPaths.has(node.path) ? t("queuedTask") : rawTaskLabel(activeJobs.get(node.path), language) || (queueByPath.has(node.path) ? maintenanceStageLabel(queueByPath.get(node.path)!, language) : node.status === "needs-followup" ? localizedStatus(node.status, language) : t("awaitingDistillation"))}</span>
-                {queueByPath.get(node.path)?.jobStatus === "failed" ? <small>{queueByPath.get(node.path)?.preview}</small> : null}
-                {queueByPath.get(node.path)?.progress ? <QueueProgress progress={queueByPath.get(node.path)!.progress!} language={language} /> : null}
-                {node.status === "needs-followup" && node.visualGapPages?.length ? (
-                  <small className="queue-item-followup">{localizedVisualGap(node.visualGapPages, language)}</small>
-                ) : node.status === "needs-followup" && node.followupReasons?.length ? (
-                  <small className="queue-item-followup">{localizedFollowupReason(node.followupReasons[0], language)}</small>
-                ) : null}
-              </button>
-              <div className="queue-item-actions">
-                {(() => {
-                  const repairing = node.status === "needs-followup";
-                  const actionLabel = repairing ? t("repairItem") : t("processItem");
-                  return (
-                <button
-                  className={`queue-item-process${repairing ? " queue-item-repair" : ""}`}
-                  type="button"
-                  aria-label={actionLabel}
-                  title={agentState?.available === false ? t("agentUnavailable") : actionLabel}
-                  disabled={pendingPaths.has(node.path) || activeJobs.has(node.path) || Boolean(deletingPath) || deletingBatch || !agentState?.available}
-                  onClick={() => void (repairing ? repairNode(node) : processNodes([node]))}
-                >
-                  {pendingPaths.has(node.path) || activeJobs.has(node.path) ? <LoaderCircle className="spin" size={14} /> : repairing ? <Wrench size={14} /> : <Sparkles size={14} />}
-                </button>
-                  );
-                })()}
-                <button
-                  className="queue-item-delete"
-                  type="button"
-                  aria-label={t("deleteQueueItem")}
-                  title={t("deleteQueueItem")}
-                  disabled={pendingPaths.has(node.path) || activeJobs.has(node.path) || Boolean(deletingPath) || deletingBatch}
-                  onClick={() => void deleteNode(node)}
-                >
-                  {deletingPath === node.path ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {result ? <div className="maintenance-result"><strong>{t("maintenanceComplete")}</strong><p>{result.summary}</p>{result.lintIssues > 0 ? <span>{t("lintRemaining", { count: result.lintIssues })}</span> : null}</div> : null}
-      {repairResult ? (
-        <div className={repairResult.unlocked ? "maintenance-result" : "maintenance-error"}>
-          <strong>{t(repairResult.unlocked ? "repairComplete" : "repairStillBlocked")}</strong>
-          <p>{repairResult.summary}</p>
-          {repairResult.remainingReasons.length > 0 ? <span>{repairResult.remainingReasons.map((reason) => localizedFollowupReason(reason, language)).join("；")}</span> : null}
-        </div>
-      ) : null}
-      {error ? <div className="maintenance-error"><strong>{t(errorAction === "repair" ? "repairFailed" : "maintenanceFailed")}</strong><p>{error}</p></div> : null}
-    </section>
-  );
-}
-
-type QueueAgentSettings = {
-  distill: AgentTaskSelection;
-  repair: AgentTaskSelection;
-};
-
-function loadQueueAgentSettings(remote?: AgentPreferences["queue"]): QueueAgentSettings {
-  try {
-    const local = {
-      distill: {
-        provider: String(window.localStorage.getItem("my-wiki-queue-distill-provider") || "").trim().toLowerCase(),
-        model: String(window.localStorage.getItem("my-wiki-queue-distill-model") || "").trim()
-      },
-      repair: {
-        provider: String(window.localStorage.getItem("my-wiki-queue-repair-provider") || "").trim().toLowerCase(),
-        model: String(window.localStorage.getItem("my-wiki-queue-repair-model") || "").trim()
-      }
-    };
-    return {
-      distill: {
-        provider: local.distill.provider || remote?.distill.provider || "",
-        model: local.distill.model || remote?.distill.model || ""
-      },
-      repair: {
-        provider: local.repair.provider || remote?.repair.provider || "",
-        model: local.repair.model || remote?.repair.model || ""
-      }
-    };
-  } catch {
-    return { distill: { provider: "", model: "" }, repair: { provider: "", model: "" } };
-  }
-}
-
-function mergeQueueAgentSettings(local: QueueAgentSettings, remote?: AgentPreferences["queue"]): QueueAgentSettings {
-  return {
-    distill: remote?.distill.provider ? remote.distill : local.distill,
-    repair: remote?.repair.provider ? remote.repair : local.repair
-  };
-}
-
-function initializeQueueAgentSettings(agent: AgentInfo, settings: QueueAgentSettings): QueueAgentSettings {
-  const fallback = agent.providers.find((item) => item.provider === agent.defaultProvider) || agent.providers[0];
-  const initialize = (selection: AgentTaskSelection): AgentTaskSelection => {
-    if (selection.provider) return selection;
-    return { provider: fallback?.provider || agent.provider, model: selection.model };
-  };
-  const next = { distill: initialize(settings.distill), repair: initialize(settings.repair) };
-  return next.distill.provider === settings.distill.provider
-    && next.distill.model === settings.distill.model
-    && next.repair.provider === settings.repair.provider
-    && next.repair.model === settings.repair.model
-    ? settings
-    : next;
-}
-
-function effectiveQueueAgentSettings(agent: AgentInfo, settings: QueueAgentSettings): QueueAgentSettings {
-  const fallback = agent.providers.find((item) => item.provider === agent.defaultProvider) || agent.providers[0];
-  const resolve = (selection: AgentTaskSelection): AgentTaskSelection => {
-    const selected = agent.providers.find((item) => item.provider === selection.provider);
-    return selected
-      ? selection
-      : { provider: fallback?.provider || agent.provider, model: "" };
-  };
-  return { distill: resolve(settings.distill), repair: resolve(settings.repair) };
-}
-
-function persistQueueAgentSettings(settings: QueueAgentSettings) {
-  try {
-    window.localStorage.setItem("my-wiki-queue-distill-provider", settings.distill.provider);
-    window.localStorage.setItem("my-wiki-queue-distill-model", settings.distill.model);
-    window.localStorage.setItem("my-wiki-queue-repair-provider", settings.repair.provider);
-    window.localStorage.setItem("my-wiki-queue-repair-model", settings.repair.model);
-  } catch {
-    // Queue settings remain available for this browser session.
-  }
-}
-
-function rawJobPath(job: Job) {
-  return String(job.meta.path || (Array.isArray(job.meta.paths) ? job.meta.paths[0] : "") || "");
-}
-
-function rawTaskLabel(job: Job | undefined, language: "en" | "zh") {
-  if (!job) return "";
-  if (job.status === "queued") return language === "zh" ? "等待执行" : "Queued";
-  if (job.meta.action === "repair") return language === "zh" ? "正在修复" : "Repairing";
-  return language === "zh" ? "正在蒸馏" : "Distilling";
-}
-
-function QueueProgress({ progress, language }: { progress: TaskProgress; language: "en" | "zh" }) {
-  const percent = progress.percent;
-  const phaseLabels: Record<string, [string, string]> = {
-    "preserving-snapshot": ["保存原始快照", "Preserving original snapshot"],
-    extracting: ["准备提取", "Preparing extraction"],
-    analyzing: ["分析文档结构", "Analyzing document structure"],
-    "pdf-analysis": ["读取 PDF 结构", "Reading PDF structure"],
-    "visual-analysis": ["检查空白页与透印", "Checking page artifacts"],
-    mineru: ["MinerU 提取", "MinerU extraction"],
-    "agent-vision-repair": ["多模态页面修复", "Multimodal page repair"],
-    ocr: ["OCR 文字识别", "OCR text recognition"],
-    "quality-check": ["检查页面与公式", "Checking pages and formulas"],
-    assembling: ["整理 Markdown 与图片", "Assembling Markdown and images"],
-    "writing-raw": ["写入参考资料", "Writing reference evidence"],
-    complete: ["提取完成", "Extraction complete"]
-  };
-  const label = phaseLabels[progress.phase]?.[language === "zh" ? 0 : 1] || (language === "zh" ? "正在提取" : "Extracting");
-  const detail = progress.total > 0 && progress.current > 0 ? `${label} · ${progress.current}/${progress.total}` : label;
-  return (
-    <div className="task-progress" role="progressbar" aria-label={detail} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
-      <div className="task-progress-label"><span>{detail}</span>{percent !== null ? <strong>{percent}%</strong> : null}</div>
-      <div className={`task-progress-track${percent === null ? " is-indeterminate" : ""}`}><span style={percent === null ? undefined : { width: `${percent}%` }} /></div>
-    </div>
-  );
-}
 
 function buildUniverseSummary(graph: WikiGraph, group: string) {
   const wikiNodes = graph.nodes.filter((node) => node.id.startsWith("concepts/") && nodeUniverses(node).includes(group));

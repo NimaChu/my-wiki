@@ -9,7 +9,7 @@
 ![Node.js 18+](https://img.shields.io/badge/Node.js-18%2B-43853D?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE.txt)
 
-**My Wiki is a local-first knowledge project that an AI agent can use directly. The project provides the CLI, visual knowledge universe, maintenance workflows, and grounded Viki Q&A. A separate lightweight Skill adapter lets agents in other workspaces call an installed project.**
+**My Wiki is a local-first knowledge project that an AI agent can use directly. The project provides the CLI, visual knowledge graph, maintenance workflows, and grounded Viki Q&A. A separate lightweight Skill adapter lets agents in other workspaces call an installed project.**
 
 [简体中文](README.md) · [English](README.en.md)
 
@@ -47,11 +47,11 @@ The global Skill is not a runtime dependency of the Dashboard or CLI. Users who 
 
 My Wiki provides two interfaces over the same local knowledge vault:
 
-| | Agent Project / Optional Skill | Knowledge Universe Web App |
+| | Agent Project / Optional Skill | Knowledge Graph Web App |
 |---|---|---|
 | Best for | Conversational work inside Codex, Claude Code, OpenCode, and similar clients | Visual exploration, comparison, maintenance, and direct knowledge operations |
 | Main interaction | Ask the agent to capture, maintain, search, and answer | Browse graphs, upload sources, process the queue, and ask Viki |
-| Knowledge surface | Concepts, References, images, originals, and local files | Knowledge universe, galaxies, Concept planets, and Reference evidence views |
+| Knowledge surface | Concepts, References, images, originals, and local files | Knowledge graph, galaxies, Concept planets, and Reference evidence views |
 | Agent execution | Uses the current Agent client and its tools | Calls an authenticated local Codex, OpenCode, Qoder, or Claude CLI |
 | Data location | A local vault at any path you choose | The same local vault |
 
@@ -77,20 +77,21 @@ The agent resolves the active vault, preserves References, originals, and attach
 
 Install `my-wiki-skill/` when an Agent working elsewhere should call the same My Wiki application and local vault. The Skill provides workflow guidance, project discovery, and confirmed provisioning. Missing project or vault layers are created only after user approval and never embedded inside the Skill directory.
 
-### 3. Open The Knowledge Universe Web App
+### 3. Open The Knowledge Graph Web App
 
 Tell the agent:
 
 ```text
-Open the knowledge universe.
+Open the knowledge graph.
 Open the My Wiki frontend.
 Open the knowledge graph.
 ```
 
 The agent starts the local web application. From there you can:
 
-- see the full knowledge universe, its galaxies, and where they intersect;
-- enter one galaxy and inspect its Concept network; hidden galaxies are excluded from both the universe and overview totals;
+- switch between the knowledge graph and Library using the header button, which shows the destination view;
+- see the full knowledge graph, its galaxies, and where they intersect;
+- enter one galaxy and inspect its Concept network; hidden galaxies are excluded from both the graph and overview totals;
 - read a Concept and drill into every Reference supporting it;
 - search Concepts, relationships, and sources without losing the current graph level;
 - open a Concept or Reference in the built-in Markdown workspace with rendered reading, source editing, live rendered editing, tables, formulas, and local image insertion;
@@ -101,7 +102,7 @@ The agent starts the local web application. From there you can:
 - create, import, edit, delete, and optionally capture local Markdown or image-ZIP quick notes;
 - add, rename, hide, export, import, or delete a knowledge galaxy. Deletion first moves a complete package into `.my-wiki/trash/galaxies/`, where it can be restored or permanently removed without deleting shared knowledge or creating an `Uncategorized` galaxy.
 
-The frontend binds to `127.0.0.1` by default. Routine capture and maintenance through an Agent do not start it. It opens only when you explicitly ask for the knowledge universe, frontend, graph, or Dashboard. For an isolated public demo, use the [Apple Container deployment](deploy/apple-container/README.md) behind a Cloudflare Tunnel.
+The frontend binds to `127.0.0.1` by default. Routine capture and maintenance through an Agent do not start it. It opens only when you explicitly ask for the knowledge graph, frontend, graph, or Dashboard. For an isolated public demo, use the [Apple Container deployment](deploy/apple-container/README.md) behind a Cloudflare Tunnel.
 
 ## From Sources To Reusable Knowledge
 
@@ -121,18 +122,18 @@ Webpages / PDFs / scans / images / Office files / external platforms
                               |
                +--------------+--------------+
                v                             v
-         grounded answers            knowledge universe
+         grounded answers            knowledge graph
 ```
 
 My Wiki does not create one disposable summary per document. One Reference can update several durable Concepts, and one Concept can synthesize evidence from many References. A Reference's `workflow_status` becomes `processed` only after useful Concept targets exist, reciprocal evidence links close, and follow-up work is resolved.
 
 That structure makes knowledge reusable. A Reference captured today can improve an existing Concept, a question tomorrow can reuse it, and important claims still lead back to the original text, image, or PDF.
 
-## Explore The Knowledge Universe
+## Explore The Knowledge Graph
 
-<img width="1785" height="881" alt="My Wiki knowledge universe, knowledge galaxies, and Concept planets" src="https://raw.githubusercontent.com/NimaChu/my-wiki/main/.github/assets/knowledge-universe.png" />
+<img width="1785" height="881" alt="My Wiki knowledge graph, knowledge galaxies, and Concept planets" src="https://raw.githubusercontent.com/NimaChu/my-wiki/main/.github/assets/knowledge-universe.png" />
 
-- **Knowledge universe**: the global vault view, showing multiple galaxies and the shared Concepts that connect them.
+- **Knowledge graph**: the global vault view, showing multiple galaxies and the shared Concepts that connect them.
 - **Knowledge galaxy**: a coherent body of knowledge that can be understood and reused as a unit, such as FlexSim, Agent Development, or project experience.
 - **Concept planet**: one atomic Concept describing a concept, method, entity, process, or durable conclusion.
 - **Reference evidence layer**: the webpages, Markdown, PDFs, images, and other References supporting a Concept.
@@ -149,7 +150,7 @@ A knowledge galaxy can be exported as one `.mywiki` package. It is not merely a 
 - related images and image indexes;
 - webpage snapshots, PDFs, and other originals explicitly referenced by those References.
 
-Recipients preview duplicates, renames, and conflicts before confirming an import into their own knowledge universe. Evidence remains complete even when an original source, such as a local PDF, has no URL.
+Recipients preview duplicates, renames, and conflicts before confirming an import into their own vault. Evidence remains complete even when an original source, such as a local PDF, has no URL.
 
 Import and export from the web app, or ask an agent:
 
@@ -203,7 +204,7 @@ My Wiki focuses on the organization layer before retrieval: turning source mater
 | Main storage | Markdown, originals, snapshots, and local images | Vector index plus an external source store | Markdown vault |
 | Who organizes it | The agent maintains References, atomic Concepts, links, and health | The pipeline indexes chunks; readable synthesis is usually separate | Usually the user, with LLM assistance |
 | Traceability | Concept and Reference links are reciprocal and automatically checkable | Depends on retrieval metadata and application design | Possible, but depends on user discipline |
-| Web experience | Built-in universe, capture, maintenance, Viki, and package exchange | Usually requires a separately developed application | Primarily editor-based browsing and plugins |
+| Web experience | Built-in knowledge graph, capture, maintenance, Viki, and package exchange | Usually requires a separately developed application | Primarily editor-based browsing and plugins |
 | Shareable unit | A galaxy containing Concepts, References, images, and originals | An index or application-specific dataset | A folder or whole vault |
 | Best fit | Long-term personal, team, and project knowledge management | Large-scale semantic retrieval and production services | Hands-on writing, linking, and note browsing |
 

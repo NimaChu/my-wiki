@@ -4,7 +4,7 @@ import path from "node:path";
 import { referenceAssetBase } from "./vault-layout.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { extractLocalDocument } from "./document-extractor.mjs";
-import { extractMarkdownZipEntry } from "./local-ingest.mjs";
+import { extractImageWithRepairAgent, isAgentImage } from "./image-agent-extractor.mjs";
 import { materializeEmbeddedAssets } from "./capture-service.mjs";
 import { compactPageRanges } from "./pdf-quality.mjs";
 import { finalizeExtractionReport, persistExtractionArtifacts } from "./extraction-standard.mjs";
@@ -22,7 +22,8 @@ export async function reextractSources({
   dependencyRoot = dashboardRoot,
   environment = process.env,
   agentRunner = null,
-  onProgress = null
+  onProgress = null,
+  signal
 } = {}) {
   const scan = await scanVault(vault);
   const normalizedSource = normalizeSourceReference(source);
@@ -42,8 +43,10 @@ export async function reextractSources({
       continue;
     }
     const snapshot = safeVaultPath(vault, snapshotReference);
-    const extracted = /\.zip$/i.test(snapshot)
-      ? await extractMarkdownZipEntry({ file: snapshot, entryName: String(node.frontmatter.zip_entry || String(node.frontmatter.original_filename || "").match(/\.zip#(.+)$/i)?.[1] || ""), dependencyRoot })
+    const extracted = isAgentImage(snapshot)
+      ? await extractImageWithRepairAgent({ file: snapshot, filename: path.basename(snapshot), title: node.title, referenceContent: node.content, vault, environment, agentRunner, onProgress, signal })
+      : /\.zip$/i.test(snapshot)
+      ? await (await import("./local-ingest.mjs")).extractMarkdownZipEntry({ file: snapshot, entryName: String(node.frontmatter.zip_entry || String(node.frontmatter.original_filename || "").match(/\.zip#(.+)$/i)?.[1] || ""), dependencyRoot })
       : await extractLocalDocument({
       file: snapshot,
       filename: String(node.frontmatter.original_filename || path.basename(snapshot)),
@@ -126,7 +129,7 @@ export function applyExtractionToRawNote(content, extracted) {
     needs_followup: !complete,
     followup_reasons: complete
       ? []
-      : [...visualReasons, ...(!extractionComplete ? [`extraction:${extracted.status}`] : []), ...formulaReasons, ...encodingReasons],
+      : [...visualReasons, ...(!extractionComplete ? [`extraction:${extracted.status}`] : []), ...(extracted.quality?.imageIssues || []).map((issue) => `image-vision:${issue}`), ...formulaReasons, ...encodingReasons],
     extraction_status: extracted.status,
     extraction_method: extracted.method,
     text_extraction: extracted.status,
@@ -190,7 +193,7 @@ function replaceMarkdownSection(content, heading, body) {
   if (!marker || marker.index === undefined) return `${content.trimEnd()}\n\n## ${heading}\n\n${body.trim()}\n`;
   const bodyStart = marker.index + marker[0].length;
   const tail = content.slice(bodyStart);
-  const nextHeading = tail.search(/^##\s+/m);
+  const nextHeading = tail.search(heading === "Capture" ? /^## Images\s*$/m : /^##\s+/m);
   const bodyEnd = nextHeading < 0 ? content.length : bodyStart + nextHeading;
   return `${content.slice(0, bodyStart)}\n\n${body.trim()}\n\n${content.slice(bodyEnd).replace(/^\s+/, "")}`;
 }

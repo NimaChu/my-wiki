@@ -3,6 +3,106 @@
   --chat-top: 0px;
 }
 
+.mobile-maintenance-queue {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--tone-181a1b);
+  color: var(--tone-ece8dd);
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.mobile-maintenance-queue .queue-panel { margin: 0; padding: 0; border: 0; }
+.mobile-maintenance-queue .queue-heading { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
+.mobile-maintenance-queue .queue-heading h2 { margin: 0; font-size: 20px; }
+.mobile-maintenance-queue .queue-heading-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
+.mobile-maintenance-queue .queue-return { grid-column: 2; grid-row: 1; width: 44px; }
+.mobile-maintenance-queue .queue-panel button { min-height: 44px; }
+.mobile-maintenance-queue .queue-item { min-width: 0; }
+.mobile-maintenance-queue .queue-list { max-height: none; overflow: visible; margin-top: 16px; }
+.mobile-maintenance-queue .queue-item-main { min-width: 0; padding-right: 108px; }
+.mobile-maintenance-queue .queue-item-main strong { overflow-wrap: anywhere; }
+.mobile-maintenance-queue .queue-item-actions button { min-width: 44px; }
+
+.viki.is-standalone { z-index: 90; }
+.viki.is-standalone .workspace-actions { display: flex; flex-wrap: nowrap; min-width: 0; gap: 4px; }
+.viki.is-standalone .workspace-action {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.viki.is-standalone .workspace-action span { display: none; }
+.viki.is-standalone .workspace-action svg { width: 20px; height: 20px; }
+
+.has-mobile-chat .originals-drive {
+  inset: 0;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.has-mobile-chat .quick-notes {
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.has-mobile-chat .quick-notes-header {
+  display: grid;
+  grid-template-columns: repeat(2, 44px) minmax(0, 1fr) repeat(2, 44px);
+  gap: 4px;
+  padding: max(9px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
+}
+.has-mobile-chat .quick-notes-header > strong,
+.has-mobile-chat .quick-notes-header > svg { display: none; }
+.has-mobile-chat .quick-notes-header > input:not([type="file"]) {
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  grid-column: 3 / -1;
+  font-size: 16px;
+}
+.has-mobile-chat .quick-notes-header > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 0;
+  overflow: hidden;
+}
+.has-mobile-chat .quick-notes-header > .document-save-button { grid-column: 4; }
+.has-mobile-chat .quick-notes-main { position: relative; grid-template-columns: minmax(0, 1fr); }
+.has-mobile-chat .quick-notes-list { display: none; }
+.has-mobile-chat .is-list-open .quick-notes-list {
+  display: block;
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 0;
+  width: min(300px, calc(100% - 44px));
+  padding: 12px 8px;
+}
+.has-mobile-chat .quick-note-list-backdrop {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border: 0;
+  background: rgb(0 0 0 / 40%);
+}
+.has-mobile-chat .quick-notes-list-header > strong,
+.has-mobile-chat .quick-note-list-open span { display: block; }
+.has-mobile-chat .quick-note-list-open { min-height: 44px; }
+.has-mobile-chat .quick-notes-list button:not(.quick-note-list-open) { min-width: 44px; min-height: 44px; }
+.has-mobile-chat .quick-note-list-item { grid-template-columns: repeat(3, 44px) minmax(0, 1fr); grid-template-rows: auto 44px; }
+.has-mobile-chat .quick-note-drag-handle { display: none; }
+.has-mobile-chat .quick-note-list-item .quick-note-list-open { grid-column: 1 / -1; }
+.has-mobile-chat .quick-note-editor { padding: 12px 10px 8px; }
+.has-mobile-chat .quick-note-editor .ProseMirror { font-size: 16px; }
+
 .viki.is-standalone,
 .viki.is-standalone .viki-panel.is-fullscreen {
   top: var(--chat-top);

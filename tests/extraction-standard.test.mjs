@@ -98,6 +98,19 @@ test("Docling JSON maps structural labels and provenance into My Wiki IR", () =>
   assert.equal(document.blocks[1].markdown, "$$\nx^2\n$$");
 });
 
+test("Chinese Reference titles and truncated names keep independent extraction artifacts", async (t) => {
+  const vault = await fs.mkdtemp(path.join(os.tmpdir(), "my-wiki-extraction-names-"));
+  t.after(() => fs.rm(vault, { recursive: true, force: true }));
+  const paths = [];
+  for (const rawBase of ["别让技术团队来推 AI 转型", "同样是AI，为什么大家感受差这么多？", "文档甲", "文档乙", `${"a".repeat(160)}one`, `${"a".repeat(160)}two`]) {
+    const document = createDocumentIr({ blocks: [{ text: rawBase }] });
+    const report = buildExtractionReport({ result: { status: "complete", content: rawBase }, document });
+    paths.push(await persistExtractionArtifacts({ vault, rawBase, report, document }));
+  }
+  assert.equal(new Set(paths.map((item) => item.reportPath)).size, 6);
+  assert.equal(new Set(paths.map((item) => item.documentPath)).size, 6);
+});
+
 test("Agent vision is limited to risk pages and must improve the deterministic page score", () => {
   assert.deepEqual(visualRepairRiskPages({ quality: { lowQualityPages: [8], degradedPages: [3], visualReviewPages: [8, 9] } }, { MY_WIKI_VISUAL_REPAIR_MAX_PAGES: "2" }), [3, 8]);
   assert.equal(acceptVisualRepairPage({ level: "poor", score: 20 }, { level: "good", score: 90, meaningfulCharacters: 100 }), true);

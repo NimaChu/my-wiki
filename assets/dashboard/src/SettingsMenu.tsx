@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, KeyRound, LoaderCircle, Save, Settings, ShieldCheck, Sparkles, Trash2, Wrench } from "lucide-react";
-import { AgentInfo, DashboardSession, localApi, VikiApiProviderSettings, VikiApiSettings } from "./api";
+import { Bot, KeyRound, ListChecks, LoaderCircle, Save, Settings, ShieldCheck, Sparkles, Trash2, Wrench } from "lucide-react";
+import { AgentInfo, AgentPreferences, DashboardSession, localApi, VikiApiProviderSettings, VikiApiSettings } from "./api";
 import { AgentModelOptions, VikiExecutionOptions } from "./VikiExecutionOptions";
 import { ThemeControl } from "./ThemeControl";
 import { Dialog, GithubAccessDialog } from "./WorkspaceActions";
 import "./settings.css";
 
-type SettingsView = "api" | "access" | "repair" | "distill" | "viki";
+type SettingsView = "api" | "access" | "repair" | "distill" | "viki" | "automation";
+const automationTitle = (zh: boolean) => zh ? "自动维护" : "Automatic maintenance";
 const agentSettingTitle = (kind: "repair" | "distill" | "viki", zh: boolean) => kind === "repair" ? (zh ? "修复 Agent 设置" : "Repair agent settings") : kind === "distill" ? (zh ? "蒸馏 Agent 设置" : "Distillation agent settings") : (zh ? "Viki 设置" : "Viki settings");
 
 export function SettingsMenu({ language }: { language: "zh" | "en" }) {
@@ -28,6 +29,7 @@ export function SettingsMenu({ language }: { language: "zh" | "en" }) {
       <summary aria-label={zh ? "设置" : "Settings"} title={zh ? "设置" : "Settings"}><Settings size={17} /></summary>
       <div className="settings-menu" role="group" aria-label={zh ? "设置" : "Settings"}>
         <ThemeControl language={language} />
+        <button type="button" className="settings-menu-command" onClick={() => open("automation")}><ListChecks size={16} /><span>{automationTitle(zh)}</span></button>
         {(["repair", "distill", "viki"] as const).map((kind) => {
           const Icon = kind === "repair" ? Wrench : kind === "distill" ? Sparkles : Bot;
           return <button key={kind} type="button" className="settings-menu-command" onClick={() => open(kind)}><Icon size={16} /><span>{agentSettingTitle(kind, zh)}</span></button>;
@@ -38,8 +40,45 @@ export function SettingsMenu({ language }: { language: "zh" | "en" }) {
     </details>
     {view === "api" ? <ApiConfiguration language={language} onClose={close} /> : null}
     {view === "access" ? <GithubAccessDialog language={language} onClose={close} /> : null}
+    {view === "automation" ? <AutomationConfiguration language={language} onClose={close} /> : null}
     {view === "repair" || view === "distill" || view === "viki" ? <AgentConfiguration kind={view} language={language} onClose={close} /> : null}
   </>;
+}
+
+function AutomationConfiguration({ language, onClose }: { language: "zh" | "en"; onClose: () => void }) {
+  const zh = language === "zh";
+  const [value, setValue] = useState<AgentPreferences["automation"] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    void localApi.agentPreferences().then((preferences) => {
+      if (!cancelled) setValue(preferences.automation);
+    }).catch((error) => { if (!cancelled) setError(error.message); });
+    return () => { cancelled = true; };
+  }, []);
+  const save = async () => {
+    if (!value || busy) return;
+    setBusy(true); setError("");
+    try {
+      const preferences = await localApi.saveAgentPreferences({ automation: value });
+      window.dispatchEvent(new CustomEvent("my-wiki:agent-preferences-updated", { detail: preferences }));
+      onClose();
+    } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  };
+  return <Dialog title={automationTitle(zh)} description="" onClose={() => { if (!busy) onClose(); }}>
+    <form className="api-settings-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      {value ? <fieldset className="agent-settings-fields" disabled={busy}>
+        <label className="automation-toggle"><input type="checkbox" checked={value.enabled} onChange={(event) => setValue({ ...value, enabled: event.target.checked })} /><span>{zh ? "自动维护新文档" : "Automatically maintain new documents"}</span></label>
+        <label><span>{zh ? "失败后重试次数" : "Retries after failure"}</span><select disabled={!value.enabled} value={value.retries} onChange={(event) => setValue({ ...value, retries: Number(event.target.value) })}>
+          {[0, 1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count}</option>)}
+        </select></label>
+      </fieldset> : !error ? <span role="status">{zh ? "正在加载" : "Loading"}</span> : null}
+      {error ? <p className="action-error" role="alert">{error}</p> : null}
+      <div className="api-settings-actions"><button type="submit" className="primary-button" disabled={!value || busy}>{busy ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}{zh ? "保存" : "Save"}</button></div>
+    </form>
+  </Dialog>;
 }
 
 function AgentConfiguration({ kind, language, onClose }: { kind: "repair" | "distill" | "viki"; language: "zh" | "en"; onClose: () => void }) {

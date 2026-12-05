@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArchiveRestore, BookOpen, FileArchive, FileUp, FolderUp, HardDrive, Inbox, Link2, LoaderCircle, NotebookPen, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
-import { DriveGalaxy, GalaxyDialogMode, GalaxyTrashEntry, GithubAllowlist, InboxItem, Job, localApi, TaskProgress, UniverseSummary, waitForJob } from "./api";
-import { maintenanceStageLabel } from "./maintenance-status";
+import { ArchiveRestore, BookOpen, FileArchive, FileUp, FolderUp, HardDrive, Inbox, Link2, LoaderCircle, Network, NotebookPen, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
+import { DriveGalaxy, GalaxyDialogMode, GalaxyTrashEntry, GithubAllowlist, Job, localApi, TaskProgress, UniverseSummary, waitForJob } from "./api";
+import { parseCaptureUrlInput } from "./capture-url.js";
+import { translatorFor } from "./dashboard-i18n";
+import { progressPhaseLabel } from "./progress-phases";
 
 const QuickNotes = lazy(() => import("./QuickNotes").then((module) => ({ default: module.QuickNotes })));
 const GalaxyExport = lazy(() => import("./GalaxyExport").then((module) => ({ default: module.GalaxyExport })));
@@ -10,7 +12,7 @@ const OriginalsDrive = lazy(() => import("./OriginalsDrive").then((module) => ({
 
 type Language = "en" | "zh";
 type ActionView = "notes" | "drive" | null;
-type AddTab = "link" | "file" | "zip" | "inbox";
+type AddTab = "link" | "file" | "zip";
 type UploadFile = { file: File; sourcePath: string };
 
 const labels = {
@@ -25,6 +27,11 @@ const labels = {
     zip: "ZIP bundle",
     inbox: "Maintenance queue",
     url: "Webpage URL",
+    urlPlaceholder: "Paste a URL or share text containing a link",
+    recognizedUrl: "Detected link",
+    multipleUrls: "Multiple links found. Select the one to add.",
+    invalidUrl: "Enter a valid HTTP(S) link.",
+    urlInputTooLong: "Share text is too long. Paste just the link.",
     title: "Title",
     optionalTitle: "Optional title",
     collection: "Collection",
@@ -49,6 +56,8 @@ const labels = {
     refresh: "Refresh",
     close: "Close",
     success: "Source captured",
+    submitted: "Submitted to the maintenance queue",
+    queuedExtraction: "Queued for background extraction",
     status: "Status",
     addAnother: "Add another",
     wikiPages: "{count} concept planets",
@@ -105,6 +114,11 @@ const labels = {
     zip: "ZIP 图文包",
     inbox: "维护队列",
     url: "网页链接",
+    urlPlaceholder: "粘贴网址或含链接的分享文案",
+    recognizedUrl: "已识别链接",
+    multipleUrls: "检测到多个链接，请选择需要添加的一条。",
+    invalidUrl: "请输入有效的 HTTP(S) 链接。",
+    urlInputTooLong: "分享文案过长，请只粘贴链接。",
     title: "标题",
     optionalTitle: "可选标题",
     collection: "来源集合",
@@ -129,6 +143,8 @@ const labels = {
     refresh: "刷新",
     close: "关闭",
     success: "参考资料已保存",
+    submitted: "已提交到维护队列",
+    queuedExtraction: "等待后台提取",
     status: "状态",
     addAnother: "继续添加",
     wikiPages: "{count} 个概念星球",
@@ -176,7 +192,7 @@ const labels = {
   }
 } as const;
 
-export function WorkspaceActions({ language }: { language: Language }) {
+export function WorkspaceActions({ language, onOpenQueue, libraryHost, onLibraryOpenChange }: { language: Language; onOpenQueue?: () => void; libraryHost?: HTMLElement | null; onLibraryOpenChange?: (open: boolean) => void }) {
   const [view, setView] = useState<ActionView>(null);
   const [initialNotePath, setInitialNotePath] = useState("");
   const [addGalaxy, setAddGalaxy] = useState<string | null>(null);
@@ -185,6 +201,11 @@ export function WorkspaceActions({ language }: { language: Language }) {
   const [exportRunning, setExportRunning] = useState(false);
   const [galaxyPanel, setGalaxyPanel] = useState<GalaxyDialogMode | null>(null);
   const l = labels[language];
+  const t = translatorFor(language);
+  const returnToGraph = Boolean(libraryHost) && view === "drive";
+  const destination = t(returnToGraph ? "knowledgeGraph" : "documentCenter");
+  const DestinationIcon = returnToGraph ? Network : HardDrive;
+  useEffect(() => { onLibraryOpenChange?.(view === "drive"); }, [view, onLibraryOpenChange]);
   useEffect(() => {
     const openQuickNote = (event: Event) => {
       setInitialNotePath(String((event as CustomEvent<{ path?: string }>).detail?.path || ""));
@@ -193,18 +214,18 @@ export function WorkspaceActions({ language }: { language: Language }) {
     window.addEventListener("my-wiki:open-quick-note", openQuickNote);
     return () => window.removeEventListener("my-wiki:open-quick-note", openQuickNote);
   }, []);
+  const drive = view === "drive" ? <Suspense fallback={<p role="status">{l.loading}</p>}><OriginalsDrive language={language} embedded={Boolean(libraryHost)} onClose={() => setView(null)} onAdd={setAddGalaxy} onGalaxies={setGalaxyPanel} onExport={(galaxy) => { if (!exportRunning) setExportGalaxy(galaxy); setExportOpen(true); }} /></Suspense> : null;
   return (
     <>
       <div className="workspace-actions">
         <button
           type="button"
           className="workspace-action primary"
-          aria-label={language === "zh" ? "文档库" : "Library"}
-          title={language === "zh" ? "文档库" : "Library"}
-          onClick={() => setView("drive")}
+          title={destination}
+          onClick={() => setView((current) => libraryHost && current === "drive" ? null : "drive")}
         >
-          <HardDrive size={16} aria-hidden="true" />
-          <span>{language === "zh" ? "文档库" : "Library"}</span>
+          <DestinationIcon size={16} aria-hidden="true" />
+          <span>{destination}</span>
         </button>
         <button
           type="button"
@@ -216,9 +237,10 @@ export function WorkspaceActions({ language }: { language: Language }) {
           <NotebookPen size={16} aria-hidden="true" />
           <span>{l.quickNotes}</span>
         </button>
+        {onOpenQueue ? <button type="button" className="workspace-action" aria-label={l.inbox} title={l.inbox} onClick={onOpenQueue}><Inbox size={16} aria-hidden="true" /><span>{l.inbox}</span></button> : null}
       </div>
       {view === "notes" ? <Suspense fallback={null}><QuickNotes language={language} initialPath={initialNotePath} onClose={() => setView(null)} /></Suspense> : null}
-      {view === "drive" ? <Suspense fallback={null}><OriginalsDrive language={language} onClose={() => setView(null)} onAdd={setAddGalaxy} onGalaxies={setGalaxyPanel} onExport={(galaxy) => { if (!exportRunning) setExportGalaxy(galaxy); setExportOpen(true); }} /></Suspense> : null}
+      {libraryHost && drive ? createPortal(drive, libraryHost) : drive}
       {exportGalaxy ? <Suspense fallback={null}><GalaxyExport key={exportGalaxy.id} galaxy={exportGalaxy} language={language} open={exportOpen} onOpen={() => setExportOpen(true)} onMinimize={() => setExportOpen(false)} onClose={() => setExportGalaxy(null)} onRunning={setExportRunning} /></Suspense> : null}
       {galaxyPanel ? <GalaxyDialog language={language} mode={galaxyPanel} onClose={() => { setGalaxyPanel(null); window.dispatchEvent(new Event("my-wiki:drive-updated")); }} onCreated={() => { setGalaxyPanel(null); window.dispatchEvent(new Event("my-wiki:drive-updated")); }} /> : null}
       {addGalaxy !== null ? <AddKnowledgeDialog language={language} initialGalaxy={addGalaxy} onClose={() => { setAddGalaxy(null); window.dispatchEvent(new Event("my-wiki:drive-updated")); }} /> : null}
@@ -268,8 +290,10 @@ export function GithubAccessDialog({ language, onClose }: { language: Language; 
 
 function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { language: Language; initialGalaxy?: string; onClose: () => void }) {
   const l = labels[language];
+  const urlInputId = useId();
   const [tab, setTab] = useState<AddTab>("link");
   const [url, setUrl] = useState("");
+  const parsedUrl = parseCaptureUrlInput(url);
   const [title, setTitle] = useState("");
   const [collection, setCollection] = useState("");
   const [suggestedUniverse, setSuggestedUniverse] = useState(initialGalaxy);
@@ -282,9 +306,7 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Record<string, any> | null>(null);
-  const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [collections, setCollections] = useState<string[]>([]);
-  const [loadingInbox, setLoadingInbox] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
@@ -304,36 +326,14 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
     finally { setReadingFiles(false); }
   };
 
-  const loadInbox = async (quiet = false) => {
-    if (!quiet) setLoadingInbox(true);
-    setError("");
-    try {
-      setInbox((await localApi.inbox()).items);
-    } catch (nextError) {
-      setError(errorMessage(nextError));
-    } finally {
-      if (!quiet) setLoadingInbox(false);
-    }
-  };
-
   useEffect(() => {
     localApi.collections().then(({ collections: values }) => setCollections(values.map((item) => item.name))).catch(() => {});
     localApi.universes().then(({ universes: values }) => setUniverses(values)).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (tab === "inbox") void loadInbox();
-  }, [tab]);
-
-  useEffect(() => {
-    if (tab !== "inbox") return;
-    const timer = window.setInterval(() => void loadInbox(true), 1500);
-    return () => window.clearInterval(timer);
-  }, [tab]);
-
   const submit = async () => {
     setError("");
-    if (tab === "link" && !url.trim()) return setError(l.requiredUrl);
+    if (tab === "link" && parsedUrl.error) return setError(parsedUrl.error === "multiple-urls" ? l.multipleUrls : parsedUrl.error === "input-too-long" ? l.urlInputTooLong : parsedUrl.error === "missing-url" ? l.requiredUrl : l.invalidUrl);
     if (tab === "file" && !files.length) return setError(l.requiredFile);
     if (tab === "zip" && !zipFile) return setError(l.requiredZip);
     setBusy(true);
@@ -341,10 +341,13 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
     try {
       let captured: Record<string, any>;
       if (tab === "link") {
-        captured = await localApi.captureUrl({ url: url.trim(), title: title.trim(), collection: collection.trim(), suggestedUniverse });
+        captured = await localApi.captureUrl({ url: parsedUrl.url, title: title.trim(), collection: collection.trim(), suggestedUniverse });
+        if (captured.type === "capture-video") {
+          setUrl("");
+          setTitle("");
+        }
       } else if (tab === "file" || tab === "zip") {
         const selected = tab === "zip" ? [{ file: zipFile!, sourcePath: zipFile!.name }] : files;
-        setTab("inbox");
         const items: Job[] = [];
         const failures = [];
         const failedSelection: UploadFile[] = [];
@@ -366,8 +369,7 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
         if (failures.length) { setError(`${items.length} ${l.success}; ${l.failedFiles}: ${failures.join("; ")}`); return; }
         setZipFile(null);
         setTitle("");
-        setTab("inbox");
-        await loadInbox();
+        setResult({ queued: true, count: items.length, items });
         return;
       } else return;
       setResult(captured);
@@ -394,6 +396,7 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
   const capturedItems = result ? (Array.isArray(result.items) && result.items.length ? result.items : [result]) : [];
   const representative = capturedItems[0] || null;
   const followupCount = capturedItems.filter((item) => item.status === "needs-followup").length;
+  const queued = Boolean(result?.queued || capturedItems.some((item) => item.status === "queued" || item.status === "running"));
 
   return (
     <Dialog title={l.addTitle} description={l.addDescription} onClose={() => { if (!busy && !readingFiles) onClose(); }}>
@@ -401,17 +404,16 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
         <TabButton active={tab === "link"} onClick={() => { if (!busy && !readingFiles) setTab("link"); }} icon={<Link2 size={15} />} label={l.link} />
         <TabButton active={tab === "file"} onClick={() => { if (!busy && !readingFiles) setTab("file"); }} icon={<FileUp size={15} />} label={l.file} />
         <TabButton active={tab === "zip"} onClick={() => { if (!busy && !readingFiles) setTab("zip"); }} icon={<FileArchive size={15} />} label={l.zip} />
-        <TabButton active={tab === "inbox"} onClick={() => setTab("inbox")} icon={<Inbox size={15} />} label={l.inbox} />
       </div>
 
       {result ? (
         <div className="operation-success">
           <BookOpen size={28} aria-hidden="true" />
-          <h3>{l.success}</h3>
+          <h3>{queued ? l.submitted : l.success}</h3>
           <p>{result.count > 1 ? `${Number(result.count)} / ${Number(result.total || result.count)}` : String(representative?.vaultRelative || representative?.path || "")}</p>
           <dl>
-            <div><dt>{l.status}</dt><dd>{followupCount ? (language === "zh" ? "待修复" : "Awaiting repair") : (language === "zh" ? "待蒸馏" : "Awaiting distillation")}</dd></div>
-            <div><dt>{l.snapshot}</dt><dd>{String(representative?.snapshot || l.noOriginal)}</dd></div>
+            <div><dt>{l.status}</dt><dd>{queued ? l.queuedExtraction : followupCount ? (language === "zh" ? "待修复" : "Awaiting repair") : (language === "zh" ? "待蒸馏" : "Awaiting distillation")}</dd></div>
+            {!queued ? <div><dt>{l.snapshot}</dt><dd>{String(representative?.snapshot || l.noOriginal)}</dd></div> : null}
             {(representative?.extractionStatus || representative?.textExtraction) ? (
               <div><dt>{l.pdfText}</dt><dd>{(representative.extractionStatus || representative.textExtraction) === "complete" ? `${Number(representative.extractedPages || 0)} ${language === "zh" ? "页" : "pages"} / ${Number(representative.extractedCharacters || 0).toLocaleString()} ${language === "zh" ? "字符" : "characters"}` : String(representative.extractionMessage || l.pdfNeedsOcr)}</dd></div>
             ) : null}
@@ -421,40 +423,16 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
           </dl>
           <div className="dialog-footer"><button type="button" onClick={reset}>{l.addAnother}</button><button className="primary-button" type="button" onClick={onClose}>{l.close}</button></div>
         </div>
-      ) : tab === "inbox" ? (
-        <div className="inbox-view">
-          <div className="section-command-row">
-            <span>{inbox.length} {l.pending}</span>
-            <button type="button" onClick={() => void loadInbox()} disabled={loadingInbox}>{loadingInbox ? <LoaderCircle className="spin" size={15} /> : null}{l.refresh}</button>
-          </div>
-          {loadingInbox && inbox.length === 0 ? <p className="dialog-empty">{l.loading}</p> : null}
-          {!loadingInbox && inbox.length === 0 ? <p className="dialog-empty">{l.noInbox}</p> : null}
-          <div className="inbox-list">
-            {inbox.map((item) => (
-              <article key={item.id} className="inbox-row">
-                <div><strong>{item.title}</strong><p>{item.preview}</p></div>
-                {item.progress ? <ProgressBar progress={item.progress} language={language} /> : null}
-                <dl>
-                  <div>
-                    <dt>{l.status}</dt>
-                    <dd className={`inbox-status ${item.jobStatus || item.status}`}>
-                      {item.jobStatus === "queued" || item.jobStatus === "running" ? <LoaderCircle className="spin" size={12} /> : null}
-                      {maintenanceStageLabel(item, language)}
-                    </dd>
-                  </div>
-                  <div><dt>{l.source}</dt><dd>{item.sourceType || "-"}</dd></div>
-                  <div><dt>{l.collection}</dt><dd>{item.collection || "-"}</dd></div>
-                  <div><dt>{l.galaxy}</dt><dd>{item.suggestedUniverse || "-"}</dd></div>
-                </dl>
-              </article>
-            ))}
-          </div>
-        </div>
       ) : (
         <>
           <div className="dialog-form" inert={busy || readingFiles ? true : undefined}>
             {tab === "link" ? (
-              <label className="field full"><span>{l.url}</span><input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/article" autoFocus /></label>
+              <div className="field full capture-url-field">
+                <label htmlFor={urlInputId}>{l.url}</label>
+                <input id={urlInputId} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={url} onChange={(event) => { setUrl(event.target.value); setError(""); }} placeholder={l.urlPlaceholder} autoFocus />
+                {parsedUrl.url && parsedUrl.url !== url.trim() ? <small className="capture-url-detected" role="status">{l.recognizedUrl}: {parsedUrl.url}</small> : null}
+                {parsedUrl.error === "multiple-urls" ? <div className="capture-url-choices"><small role="status">{l.multipleUrls}</small>{parsedUrl.candidates.map((candidate) => <button type="button" key={candidate} onClick={() => { setUrl(candidate); setError(""); }}>{candidate}</button>)}</div> : null}
+              </div>
             ) : tab === "file" ? (
               <div className="unified-upload full" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void dropFiles(event.dataTransfer); }}>
                 <button type="button" className="file-drop" onClick={() => fileInput.current?.click()}><Upload size={24} aria-hidden="true" /><strong>{files.length === 1 ? files[0].file.name : files.length ? `${files.length} ${language === "zh" ? "个文件" : "files"}` : l.chooseFile}</strong><span>{readingFiles ? l.loading : files.length ? formatBytes(files.reduce((sum, item) => sum + item.file.size, 0)) : l.dropHint}</span></button>
@@ -480,7 +458,6 @@ function AddKnowledgeDialog({ language, initialGalaxy = "", onClose }: { languag
           <div className="dialog-footer"><button type="button" disabled={busy || readingFiles} onClick={onClose}>{l.close}</button><button className="primary-button" type="button" disabled={busy || readingFiles} onClick={submit}>{busy ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}{busy && uploadProgress !== null ? `${l.uploading} ${uploadProgress}%` : l.capture}</button></div>
         </>
       )}
-      {tab === "inbox" && error ? <p className="dialog-error">{error}</p> : null}
       {showCreateGalaxy ? <GalaxyDialog mode="create" language={language} onClose={() => setShowCreateGalaxy(false)} onCreated={(universe) => { setUniverses((current) => [...current.filter((item) => item.name !== universe.name), universe].sort((a, b) => a.name.localeCompare(b.name))); setSuggestedUniverse(universe.name); setShowCreateGalaxy(false); }} /> : null}
     </Dialog>
   );
@@ -654,23 +631,7 @@ function ProgressBar({ progress, language }: { progress: TaskProgress; language:
 }
 
 function progressLabel(progress: TaskProgress, language: Language) {
-  if (progress.phase === "uploading") return progress.message || (language === "zh" ? "正在上传" : "Uploading");
-  if (progress.phase === "previewing") return progress.message || (language === "zh" ? "正在解析导入预览" : "Preparing import preview");
-  if (progress.phase === "applying") return progress.message || (language === "zh" ? "正在写入知识包" : "Writing knowledge package");
-  const labels: Record<string, [string, string]> = {
-    "preserving-snapshot": ["保存原始快照", "Preserving original snapshot"],
-    extracting: ["准备提取", "Preparing extraction"],
-    analyzing: ["分析文档结构", "Analyzing document structure"],
-    "pdf-analysis": ["读取 PDF 结构", "Reading PDF structure"],
-    "visual-analysis": ["检查空白页与透印", "Checking page artifacts"],
-    mineru: ["MinerU 提取", "MinerU extraction"],
-    ocr: ["OCR 文字识别", "OCR text recognition"],
-    "quality-check": ["检查页面与公式", "Checking pages and formulas"],
-    assembling: ["整理 Markdown 与图片", "Assembling Markdown and images"],
-    "writing-raw": ["写入 Raw 证据", "Writing Raw evidence"],
-    complete: ["提取完成", "Extraction complete"]
-  };
-  const label = labels[progress.phase]?.[language === "zh" ? 0 : 1] || (language === "zh" ? "正在提取" : "Extracting");
+  const label = progressPhaseLabel(progress.phase, language, { message: progress.message, fallbackZh: "处理中", fallbackEn: "Working" });
   return progress.total > 0 && progress.current > 0
     ? `${label} · ${progress.current}/${progress.total}`
     : label;

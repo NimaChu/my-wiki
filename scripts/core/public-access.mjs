@@ -187,7 +187,7 @@ h1{margin:0 0 12px;font-size:26px;line-height:1.3}p{color:var(--muted);line-heig
 .github{display:flex;justify-content:center;align-items:center;width:100%;min-height:52px;margin-top:28px;border:1px solid var(--line);border-radius:7px;background:var(--button);color:var(--button-text);text-decoration:none;font-weight:650;touch-action:manipulation;padding:12px}
 .github:hover{filter:brightness(.94)}.github:focus-visible{outline:3px solid #668ee8;outline-offset:4px}.error{border-left:3px solid var(--error);padding-left:12px;color:var(--error);font-size:14px}.privacy{margin:24px 0 0;color:var(--muted);font-size:13px;text-align:center}
 @media(max-width:600px){.panel{border:0;background:transparent;padding:16px 4px}.brand{margin-bottom:44px}}
-</style></head><body><main class="panel"><div class="brand"><div class="mark" aria-hidden="true">M</div><div><strong>My Wiki</strong><span>你的私有知识宇宙</span></div></div><h1>验证账号后继续</h1><p>使用已授权的 GitHub 账号登录。</p>${message}<a class="github" href="/auth/github">使用 GitHub 登录</a><p class="privacy">GitHub 只用于确认访问权限。</p></main></body></html>`;
+</style></head><body><main class="panel"><div class="brand"><div class="mark" aria-hidden="true">M</div><div><strong>My Wiki</strong><span>你的私有知识图谱</span></div></div><h1>验证账号后继续</h1><p>使用已授权的 GitHub 账号登录。</p>${message}<a class="github" href="/auth/github">使用 GitHub 登录</a><p class="privacy">GitHub 只用于确认访问权限。</p></main></body></html>`;
   res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(body) });
   res.end(head ? "" : body);
 }

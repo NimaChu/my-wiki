@@ -185,6 +185,13 @@ async function buildOriginalsDrive(vault) {
   return { galaxies: [...galaxies.values()].sort((a, b) => a.id === "unassigned" ? 1 : b.id === "unassigned" ? -1 : a.name.localeCompare(b.name)), files, folders, placements };
 }
 
+export async function removeOriginalPlacements(vault, original) {
+  if (!(await readState(vault)).placements.some((item) => item.path === original)) return;
+  await mutate(vault, (state) => {
+    state.placements = state.placements.filter((item) => item.path !== original);
+  });
+}
+
 export async function updateOriginalsDrive(vault, input) {
   const listing = await listOriginalsDrive(vault);
   if (!listing.galaxies.some((galaxy) => galaxy.id === input.galaxy)) throw fail(404, "Galaxy not found");

@@ -14,6 +14,13 @@ export function referenceFilename(value, fallback = "Untitled Source") {
 export async function availableReferencePath(directory, filename) {
   await fs.mkdir(directory, { recursive: true });
   const used = new Set((await fs.readdir(directory)).map((name) => name.normalize("NFC").toLowerCase()));
+  const parent = path.dirname(directory), kind = path.basename(directory);
+  if (path.basename(parent) === "references" && ["sources", "originals"].includes(kind)) {
+    const aliases = await fs.readFile(path.join(path.dirname(parent), ".my-wiki/reference-path-aliases.json"), "utf8").then(JSON.parse).catch((error) => { if (error.code === "ENOENT" || error instanceof SyntaxError) return null; throw error; });
+    if (aliases?.version === 1 && aliases.paths && typeof aliases.paths === "object") for (const previous of Object.keys(aliases.paths)) {
+      if (path.posix.dirname(previous) === `references/${kind}`) used.add(path.posix.basename(previous).normalize("NFC").toLowerCase());
+    }
+  }
   const extension = path.extname(filename);
   const stem = path.basename(filename, extension);
   let candidate = filename;

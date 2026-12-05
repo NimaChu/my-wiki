@@ -31,10 +31,11 @@ export type InboxItem = {
   captured: string;
   preview: string;
   progress?: TaskProgress;
-  stage?: "upload" | "extract" | "repair" | "distill";
+  stage?: "upload" | "extract" | "repair" | "distill" | "unlearn";
 };
 
-export type DocumentVersion = { id: string; original: string; filename: string; number: number; createdAt: string; archivedAt: string; restoredFrom: string; reusable: boolean; bytes: number; referenceCount: number };
+export type DocumentVersion = { id: string; original: string; filename: string; number: number; createdAt: string; archivedAt: string; restoredFrom: string; reusable: boolean; bytes: number; referenceCount: number; kind?: "version" | "document-archive"; documentArchived?: boolean; archivedConcepts?: string[] };
+export type DocumentArchiveResult = { archived: true; id: string; original: string; archivedConcepts: string[]; updatedConcepts: string[]; summary: string };
 
 export type TaskProgress = {
   phase: string;
@@ -73,7 +74,7 @@ export type AnswerStream = {
 
 export type Job = {
   id: string;
-  type: "capture-file" | "document-version" | "export" | "export-originals" | "import-preview" | "import-apply" | "agent-maintenance" | "agent-repair" | "agent-answer";
+  type: "capture-file" | "capture-video" | "document-version" | "export" | "export-originals" | "import-preview" | "import-apply" | "agent-maintenance" | "agent-repair" | "agent-unlearn" | "agent-answer";
   meta: Record<string, any>;
   status: "queued" | "running" | "complete" | "failed" | "cancelled";
   createdAt: string;
@@ -139,11 +140,12 @@ export type AgentTaskSelection = {
 
 export type AgentPreferences = {
   version: 1;
+  automation: { enabled: boolean; retries: number };
   viki: { provider: string; models: Record<string, string> };
   queue: { distill: AgentTaskSelection; repair: AgentTaskSelection };
 };
 
-export type AgentPreferencesPatch = { viki?: { provider?: string; models?: Record<string, string> }; queue?: Partial<AgentPreferences["queue"]> };
+export type AgentPreferencesPatch = { viki?: { provider?: string; models?: Record<string, string> }; queue?: Partial<AgentPreferences["queue"]>; automation?: Partial<AgentPreferences["automation"]> };
 
 export type PetAppearance = {
   id: string;
@@ -313,6 +315,15 @@ export const localApi = {
   },
   async restoreDocumentVersion(path: string, id: string) {
     return (await apiFetch("/api/v1/drive/versions/restore", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, id }) })).json() as Promise<Job>;
+  },
+  async archiveDocument(path: string, reference = false) {
+    return (await apiFetch(reference ? "/api/v1/inbox/archive" : "/api/v1/drive/archive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) })).json() as Promise<Job | DocumentArchiveResult>;
+  },
+  async restoreArchivedDocument(path: string, id: string) {
+    return (await apiFetch("/api/v1/drive/archive/restore", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, id }) })).json() as Promise<{ restored: true }>;
+  },
+  async purgeArchivedDocument(path: string, id: string) {
+    return (await apiFetch("/api/v1/drive/archive", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, id }) })).json() as Promise<{ deleted: true; original: string }>;
   },
   async updateDocumentFromUrl(path: string, url: string) {
     return (await apiFetch("/api/v1/drive/versions/url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, url }) })).json() as Promise<Job>;

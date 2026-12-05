@@ -110,6 +110,10 @@ select {
   background-size: 28px 28px, 28px 28px, auto;
 }
 
+.graph-content { height: 100%; }
+.graph-content[hidden], .library-stage[hidden] { display: none; }
+.library-stage { position: absolute; inset: 0; min-width: 0; min-height: 0; container-type: inline-size; }
+
 .graph-layer-bar {
   position: absolute;
   top: 16px;
@@ -422,11 +426,16 @@ h3 {
   grid-column: 1 / -1;
 }
 
-.field > span {
+.field > span,
+.capture-url-field > label {
   color: var(--tone-b9c0c1);
   font-size: 12px;
   font-weight: 700;
 }
+
+.capture-url-detected, .capture-url-choices { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; color: var(--tone-b9c0c1); }
+.capture-url-choices { display: grid; gap: 6px; }
+.workspace-dialog .capture-url-choices button { min-width: 0; min-height: 40px; padding: 8px 10px; white-space: normal; overflow-wrap: anywhere; text-align: left; justify-content: flex-start; }
 
 .field input,
 .field select,
@@ -1583,6 +1592,8 @@ h3 {
   padding: 0 16px;
 }
 
+.quick-note-list-backdrop { display: none; }
+
 .quick-notes-header > strong {
   flex: 0 0 auto;
   font-size: 14px;
@@ -1619,6 +1630,8 @@ h3 {
   cursor: pointer;
   font-size: 12px;
 }
+
+.quick-notes-header > button.quick-note-list-toggle { display: none; }
 
 .quick-notes-header > button:hover,
 .quick-notes-header > button:focus-visible {
