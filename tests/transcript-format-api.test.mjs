@@ -72,8 +72,10 @@ test("ASR hands formatting to the saved repair Agent, caps it at two and release
     assert.ok(finished.every(j => j.data.status === "complete"), JSON.stringify(finished));
     assert.ok(finished.every(j => j.data.result.formatJobId));
     await until(async () => calls, n => n === 2);
-    const third = await f.request(`/api/v1/jobs/${finished[2].data.result.formatJobId}`);
-    assert.equal(third.data.status, "queued");
+    const states = await Promise.all(finished.map(async ({ data }) => (
+      await f.request(`/api/v1/jobs/${data.result.formatJobId}`)
+    ).data.status));
+    assert.deepEqual(states.sort(), ["queued", "running", "running"]);
     release();
     for (const capture of finished) {
       const job = await until(() => f.request(`/api/v1/jobs/${capture.data.result.formatJobId}`), done);

@@ -19,7 +19,10 @@ async function fixture(t) {
   await mkdir(path.join(vault, "references", "sources"), { recursive: true });
   const file = path.join(root, "diagram.png");
   await writeFile(file, "preserved image fixture");
-  await updateDashboardAgentPreferences(vault, { queue: { repair: { provider: "codex", model: "selected-vision-model" } } });
+  await updateDashboardAgentPreferences(vault, {
+    automation: { enabled: false },
+    queue: { repair: { provider: "codex", model: "selected-vision-model" } }
+  });
   return { vault, file, filename: "diagram.png", dependencyRoot: process.cwd(), environment: {} };
 }
 function runner(writeBody = body, remainingIssues = [], observe = () => {}) {
@@ -148,7 +151,8 @@ test("Dashboard image uploads share repair Agent slots, while text extraction re
   try {
     for (let i = 0; i < 3; i++) images.push(await upload(`diagram-${i}.png`));
     await wait(() => started === 2);
-    assert.equal((await get(`/api/v1/jobs/${images[2].id}`)).status, "queued");
+    const states = await Promise.all(images.map(async ({ id }) => (await get(`/api/v1/jobs/${id}`)).status));
+    assert.deepEqual(states.sort(), ["queued", "running", "running"]);
     const text = await upload("independent.txt");
     await wait(async () => (await get(`/api/v1/jobs/${text.id}`)).status === "complete");
     assert.equal(started, 2);
